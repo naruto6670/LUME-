@@ -36,23 +36,16 @@ export function rememberedHomeSlide(state){
   const index=wallpaperHomeItems(state).findIndex(item=>item.id===id);
   return index>=0?index:0;
 }
-export function toolbar(active, query = "", kind = "video") {
+export function toolbar(active, query = "") {
   const views = [
-    "home",
-    "wallpaperLocal",
-    "wallpaperOfficial",
     "desktopBeauty",
   ];
-  const wallpaperView=["wallpaperOfficial","wallpaperLocal"].includes(active);
-  const kindOptions=active==="wallpaperOfficial" ? [["video",t("动态壁纸","Dynamic wallpapers")],["image",t("静态壁纸","Static wallpapers")]] :
-    [["all",t("全部壁纸","All wallpapers")],["video",t("动态壁纸","Dynamic wallpapers")],["image",t("静态壁纸","Static wallpapers")]];
-  const kindValue=kindOptions.some(([value])=>value===kind) ? kind : kindOptions[0][0];
-  const filter=wallpaperView ? wallpaperSelect("wallpaper-kind",kindValue,kindOptions,t("壁纸类型","Wallpaper type")) : "";
-  const labels=[t("首页","Home"),t("我的壁纸","My wallpapers"),t("官方壁纸","Official wallpapers"),t("桌面美化","Desktop styles")];
-  return `<div class="ModuleToolbar"><div class="toolbar-side left">${filter}</div><nav class="HomeModuleTabs" aria-label="${t("模块导航","Module navigation")}"><span class="HomeModuleHighlight" style="transform:translateX(${views.indexOf(active) * 100}%)"></span>${views.map((view, i) => `<button class="module-tab${view === active ? " active" : ""}" data-view="${view}" ${view === active ? 'aria-current="page"' : ""}>${labels[i]}</button>`).join("")}</nav><div class="toolbar-side right">${searchBox(query)}</div></div>`;
+  const activeIndex = Math.max(0, views.indexOf(active));
+  const labels = [t("桌面美化", "Desktop styles")];
+  return `<div class="ModuleToolbar"><div class="toolbar-side left"></div><nav class="HomeModuleTabs" aria-label="${t("模块导航","Module navigation")}"><span class="HomeModuleHighlight" style="transform:translateX(${activeIndex * 100}%)"></span>${views.map((view, i) => `<button class="module-tab${i === activeIndex ? " active" : ""}" data-view="${view}" ${i === activeIndex ? 'aria-current="page"' : ""}>${labels[i]}</button>`).join("")}</nav><div class="toolbar-side right">${searchBox(query)}</div></div>`;
 }
 export function searchBox(query = "") {
-  const label=t("搜索壁纸、桌面美化、模块","Search wallpapers, desktop styles, and mods");
+  const label=t("搜索桌面美化、组件","Search desktop styles and widgets");
   return `<form class="ModuleSearch" role="search"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" fill="none" stroke="currentColor" stroke-width="2.8"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2.8"/></svg><input class="SearchInput" name="q" autocomplete="off" spellcheck="false" placeholder="${label}" aria-label="${label}" value="${h(query)}"><button type="button" class="SearchClear" data-action="clear" aria-label="${t("清除搜索","Clear search")}" ${query ? "" : "hidden"}>×</button></form>`;
 }
 export function home(state) {

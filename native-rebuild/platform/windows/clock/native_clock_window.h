@@ -34,6 +34,7 @@ public:
         if (window_ && !suspended_) Paint();
     }
     bool IsRunning() const { return window_ != nullptr && !suspended_; }
+    void ReloadCustomFonts();
     void Center();
     void CenterHorizontally();
 

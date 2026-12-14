@@ -28,7 +28,8 @@ inline bool OwnedFile(std::wstring_view name, std::wstring_view folder) {
     else Strip(name, L".corrupt");
     Strip(name, L".bak");
     if (folder == L"todo-data\\local")
-        return name == L"todo-data.json" || name == L"todo-outbox.json" || name == L"reminder-ledger.json";
+        return name == L"todo-data.json" || name == L"todo-outbox.json" || name == L"reminder-ledger.json" ||
+               name == L"memos-sync-map.json";
     if (folder == L"dynamic-island-preferences.json.tools.images")
         return Strip(name, L".bin") && Digits(name);
 
@@ -40,7 +41,8 @@ inline bool OwnedFile(std::wstring_view name, std::wstring_view folder) {
         L"dynamic-island-preferences.json.tools-settings", L"dynamic-island-preferences-notifications.json",
         L"dynamic-island-preferences-reminder-history.json", L"dynamic-island-preferences-island-message.json",
         L"dynamic-island-preferences-display.json", L"weather-display.json", L"weather-location.json",
-        L"weather-providers.json", L"notes.json", L"notes-widget.json", L"music-preferences.json"
+        L"weather-providers.json", L"notes.json", L"notes-widget.json", L"music-preferences.json", L"memos-sync.json",
+        L"quick-search.json"
     };
     if (std::find(std::begin(files), std::end(files), name) != std::end(files)) return true;
     static constexpr std::wstring_view widgets[]{

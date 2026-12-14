@@ -34,6 +34,8 @@ public:
     HWND Handle()const;
     const widget::Preferences& Snapshot()const;
     const countdown::Event& Event()const;
+    // Transient runtime override (e.g. tracking the nearest incomplete DDL) without overwriting disk preferences.
+    void SetExternalOverride(std::optional<countdown::Event> event);
     // Verification: the day the widget takes as today.
     void SetTodayForTest(std::function<calendar::Date()>);
 private:

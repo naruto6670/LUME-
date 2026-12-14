@@ -358,9 +358,9 @@ struct DynamicIslandSession::Impl {
         SyncHistory();
     }
     void AttachHistory(IslandWindow& target) {
-        target.SetHistorySource(reminderHistoryView,
-            [this](std::uint64_t id) { return OpenHistoryEntry(id); },
-            [this](std::uint64_t id) { DeleteHistoryEntry(id); });
+        // Reminder history tab disabled in customized build.
+        (void)this;
+        target.SetHistorySource({}, {}, {});
     }
     void SyncHistory() {
         auto rows = std::make_shared<std::vector<IslandHistoryEntry>>();
@@ -373,7 +373,11 @@ struct DynamicIslandSession::Impl {
         reminderHistoryView = std::move(rows);
         EachWindow([&](auto& target) { AttachHistory(target); });
     }
-    std::function<void()> RecordWhenShown(std::string kind, std::wstring_view title, std::wstring_view body,
+    std::function<void()> RecordWhenShown(std::string, std::wstring_view, std::wstring_view,
+                                         std::string_view = {}) {
+        return {};
+    }
+    std::function<void()> _unusedRecordWhenShown(std::string kind, std::wstring_view title, std::wstring_view body,
                                          std::string_view taskId = {}) {
         const auto savedTitle = HistoryText(title, 128);
         if (!FindHistorySource(kind) || savedTitle.empty()) return {};

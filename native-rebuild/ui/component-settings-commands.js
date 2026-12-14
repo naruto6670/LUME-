@@ -50,9 +50,10 @@ const resets=new Map(['calendar','performance','spectrum','todayTodo','almanac',
 // busy guard; the bridge remains authoritative for wire validation and ranges.
 // resetGlass(scope): a page's restore-defaults also restores that component's
 // liquid glass settings, which are kept apart from its other preferences.
-export function createComponentSettingsCommands({getState,request,send,showNotice,resetGlass}) {
+export function createComponentSettingsCommands({getState,request,send,clockFont,clockFontsAction,showNotice,resetGlass}) {
   return {
     select(id,value) {
+      if(id==='clock-font'){clockFont?.(value);return true;}
       if(Object.hasOwn(selects,id)){request(...selects[id],value);return true;}
       if(Object.hasOwn(dockRanges,id)){request('dock',dockRanges[id],Number(value));return true;}
       if(id==='dynamicIsland-layer') {
@@ -84,6 +85,8 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
         const [scope,key]=action.split('-');send(scope,key);return true;
       }
       if(action==='clock-center'||action==='clock-centerHorizontal'){request('clock',action.slice('clock-'.length));return true;}
+      if(action==='clock-fonts-folder'){clockFontsAction?.('open-fonts-folder');return true;}
+      if(action==='clock-fonts-refresh'){clockFontsAction?.('refresh-fonts');return true;}
       // Which widget of the kind the page shows: nothing is saved by this.
       const instance=/^(weather|performance|almanac|calendar|clock|spectrum|organizer|pomodoro|countdown|moments|todayTodo)-instance-(\d+)$/.exec(typeof action==='string'?action:'');
       if(instance){send(instance[1],'instance',Number(instance[2]));return true;}

@@ -5,6 +5,24 @@ import {glassSettingsSection} from "./glass-settings.js";
 const styles=()=>[["welfare",t("样式一","Style 1")],["mond",t("样式二","Style 2")],["insideDream",t("样式三","Style 3")],["simple",t("样式四","Style 4")],["largeDate",t("样式五","Style 5")],["analogClassic",t("时钟·经典","Clock · Classic")],["digitalCard",t("时钟·数字","Clock · Digital")],["analogMinimal",t("时钟·简约","Clock · Minimal")],["analogSquare",t("时钟·方形","Clock · Square")],["cityCard",t("时钟·城市","Clock · City")]];
 const cards=["analogClassic","digitalCard","analogMinimal","analogSquare","cityCard"];
 const materials=()=>[["none",t("无材质","No material")],["liquid-glass",t("液态玻璃","Liquid glass")],["frosted-glass",t("磨砂玻璃","Frosted glass")],["acrylic",t("亚克力材质","Acrylic")]];
+const fontOptions=clock=>{
+  const groupTag=group=>group==="custom"?t("自定义","Custom"):group==="bundled"?t("内置","Built-in"):t("系统","System");
+  const list=[["",t("跟随样式默认","Style default")]];
+  const seen=new Set([""]);
+  for(const item of Array.isArray(clock?.fonts)?clock.fonts:[]) {
+    if(!item?.family||seen.has(item.family))continue;
+    seen.add(item.family);
+    list.push([item.family,`${groupTag(item.group)} · ${item.family}`]);
+  }
+  const current=typeof clock?.font==="string"?clock.font:"";
+  if(current&&!seen.has(current))list.push([current,`${t("自定义","Custom")} · ${current}`]);
+  return list;
+};
+const fontRow=state=>{
+  const busy=state.status==="saving",clock=state.clock;
+  const button=(action,label)=>`<button type="button" class="settings-reset-button clock-position-button" data-action="${action}" ${busy?"disabled":""}><span class="settings-reset-button__label">${label}</span></button>`;
+  return `<div class="setting-row clock-font-row"><div><label for="clock-font">${t("时钟字体","Clock font")}</label><p>${t("支持内置艺术字、系统字体，或将 .ttf/.otf 放入 Data/fonts/ 后点击刷新。","Use built-in, system, or custom .ttf/.otf files placed in Data/fonts/.")}</p></div><div class="clock-font-controls">${settingsSelect("clock-font",t("时钟字体","Clock font"),clock.font??"",fontOptions(clock),busy)}<div class="clock-font-actions">${button("clock-fonts-folder",t("字体目录","Fonts folder"))}${button("clock-fonts-refresh",t("刷新字体","Refresh"))}</div></div></div>`;
+};
 const materialRow=state=>`<div class="setting-row"><label for="clock-material">${t("材质设置","Material")}</label>${settingsSelect("clock-material",t("材质设置","Material"),state.clock.material??"none",materials(),state.status==="saving")}</div>`;
 const clockColor=clock=>"#"+(clock.color??0xffffff).toString(16).padStart(6,"0");
 const positionText=clock=>`X ${clock.x??0} · Y ${clock.y??0}`;
@@ -25,7 +43,7 @@ function clockStatus(state) {
 }
 export function clockPage(state,tab="settings") {
   const description=t("在桌面显示时间，提供五种样式和五种卡片时钟。样式一至样式五在 100% 大小时与天气等组件同为 400×190 的长条。样式四、样式五显示时、分、秒，默认白色，可通过组件颜色自行调整：样式四在时间上方显示日期和星期，样式五在大号时间下方显示日期。","Display the time on your desktop in five styles and five card clocks. At 100% size, styles 1–5 are the same 400×190 strip as the weather widget. Styles 4 and 5 include seconds and default to white, with a customizable Widget color: style 4 places the date and weekday above the time, style 5 places the date below a large time display.");
-  const body=tab === "settings" ? `<div class="setting-row"><label for="clock-style">${t("时间样式","Clock style")}</label>${settingsSelect("clock-style",t("时间样式","Clock style"),state.clock.style,styles(),state.status==="saving")}</div>${materialRow(state)}${layoutRows(state)}${glassSettingsSection("clock")}${settingsReset('reset',state.status==="saving",{currentStyle:true})}` : `<div class="settings-details"><h3>${t("功能说明","About this widget")}</h3><p>${description}</p><p>${t("组件可独立启用，桌面位置随拖拽保存。退出 Lume 时，组件会一同关闭。","Enable the widget independently. Its position is saved when dragged. The widget closes when you exit Lume.")}</p></div>`;
+  const body=tab === "settings" ? `<div class="setting-row"><label for="clock-style">${t("时间样式","Clock style")}</label>${settingsSelect("clock-style",t("时间样式","Clock style"),state.clock.style,styles(),state.status==="saving")}</div>${fontRow(state)}${materialRow(state)}${layoutRows(state)}${glassSettingsSection("clock")}${settingsReset('reset',state.status==="saving",{currentStyle:true})}` : `<div class="settings-details"><h3>${t("功能说明","About this widget")}</h3><p>${description}</p><p>${t("组件可独立启用，桌面位置随拖拽保存。退出 Lume 时，组件会一同关闭。","Enable the widget independently. Its position is saved when dragged. The widget closes when you exit Lume.")}</p></div>`;
   return settingsFrame({title:t("时间","Clock"),description,tab,body,status:clockStatus(state),error:state.status==="error",scope:"clock"});
 }
 export function updateClockPreview(host, style, now = new Date(), appearance = {}) {
@@ -36,6 +54,14 @@ export function updateClockPreview(host, style, now = new Date(), appearance = {
   const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   host.className = "clock-preview " + style;
   host.classList.toggle("custom-color", !!appearance.customColor);
+  const customFont=typeof appearance.font==="string"?appearance.font.trim():"";
+  host.classList.toggle("custom-font", !!customFont);
+  if(customFont) {
+    const cssFont=customFont==="Futurist Fixed-width" ? '"Futurist Fixed-width", "Futurist", sans-serif' : `"${customFont}", "Segoe UI", sans-serif`;
+    host.style.setProperty("--clock-font", cssFont);
+  } else {
+    host.style.removeProperty("--clock-font");
+  }
   host.style.setProperty("--clock-color", `#${(appearance.color ?? 0xffffff).toString(16).padStart(6,"0")}`);
   host.style.opacity = String((appearance.alpha ?? 255) / 255);
   if(cards.includes(style)) {
@@ -71,6 +97,29 @@ export function syncClockControls(root, state) {
     button.disabled = state.status === "saving";
   });
   syncSettingsSelect(root,"clock-style",state.clock.style,styles(),state.status === "saving");
+  const currentFontOptions=fontOptions(state.clock);
+  const fontList=root.querySelector("#clock-font-options");
+  if(fontList) {
+    const existing=[...fontList.querySelectorAll('[role="option"]')].map(btn=>btn.dataset.selectValue).join("\0");
+    const desired=currentFontOptions.map(([k])=>k).join("\0");
+    if(existing!==desired) {
+      fontList.replaceChildren();
+      const doc=fontList.ownerDocument;
+      for(const [key,label] of currentFontOptions) {
+        const btn=doc.createElement("button");
+        btn.type="button";
+        btn.setAttribute("role","option");
+        btn.dataset.selectValue=key;
+        btn.dataset.selectOwner="clock-font";
+        btn.append(doc.createTextNode(label));
+        const mark=doc.createElement("span");
+        mark.setAttribute("aria-hidden","true");
+        btn.append(mark);
+        fontList.append(btn);
+      }
+    }
+  }
+  syncSettingsSelect(root,"clock-font",state.clock.font??"",currentFontOptions,state.status === "saving");
   syncSettingsSelect(root,"clock-material",state.clock.material??"none",materials(),state.status === "saving");
   const busy = state.status === "saving";
   syncSettingsRange(root,"clock-scale",state.clock.scale??100,40,300,"%",busy);

@@ -64,6 +64,11 @@ bool NativeClockWindow::Configure(clock::Style style,const clock::Appearance& ap
     return true;
 }
 
+void NativeClockWindow::ReloadCustomFonts() {
+    if (renderer_) renderer_->ReloadCustomFonts();
+    if (window_ && !suspended_) Paint();
+}
+
 bool NativeClockWindow::Start() {
     if(disposed_) return false;
     if(window_) { if(suspended_) Resume(); return IsRunning(); }

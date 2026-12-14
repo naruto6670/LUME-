@@ -346,11 +346,50 @@ bool ActivateWindow(std::uint64_t handle, bool animateActivation) {
 }
 
 namespace {
+DWORD IntegrityRidForHandle(HANDLE process) {
+    if (!process) return 0;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token) || !token) {
+        return GetLastError() == ERROR_ACCESS_DENIED ? SECURITY_MANDATORY_HIGH_RID : 0;
+    }
+    alignas(TOKEN_MANDATORY_LABEL) BYTE buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE]{};
+    DWORD size = 0;
+    DWORD rid = 0;
+    if (GetTokenInformation(token, TokenIntegrityLevel, buffer, sizeof(buffer), &size)) {
+        const PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer)->Label.Sid;
+        if (sid && IsValidSid(sid)) {
+            const auto count = *GetSidSubAuthorityCount(sid);
+            if (count > 0) rid = *GetSidSubAuthority(sid, static_cast<DWORD>(count - 1));
+        }
+    }
+    CloseHandle(token);
+    return rid;
+}
+
+DWORD CurrentProcessIntegrityRid() {
+    static const DWORD selfRid = IntegrityRidForHandle(GetCurrentProcess());
+    return selfRid;
+}
+
+bool IsHigherIntegrityWindow(HWND window) {
+    if (!window || !IsWindow(window)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return GetLastError() == ERROR_ACCESS_DENIED;
+    const DWORD targetRid = IntegrityRidForHandle(process);
+    CloseHandle(process);
+    const DWORD selfRid = CurrentProcessIntegrityRid();
+    return targetRid > 0 && selfRid > 0 && targetRid > selfRid;
+}
+
 // Brings a window forward, preferring the popup the program last used (a
 // launcher's real UI is often an owned window). Returns whether the window
 // is now on screen; false means it could not even be restored (for example
 // an elevated program), so the caller may start the program instead.
 bool BringForward(HWND window, bool animateActivation) {
+    const bool elevated = IsHigherIntegrityWindow(window);
     HWND target = GetLastActivePopup(window);
     if (!target || !IsWindowVisible(target) || !IsWindowEnabled(target)) target = window;
     if (animateActivation && (IsIconic(window) || IsIconic(target) || GetForegroundWindow() != target)) {
@@ -378,9 +417,27 @@ bool BringForward(HWND window, bool animateActivation) {
     SetForegroundWindow(target);
     if (attached) AttachThreadInput(self, foreground, FALSE);
     if (GetForegroundWindow() == target || GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == window) return true;
+    // Fallback to the Alt-Tab switch path for stubborn foreground locks.
+    SwitchToThisWindow(target, TRUE);
+    if (GetForegroundWindow() == target || GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == window) return true;
+    // For elevated windows blocked by UIPI, never falsely report success when
+    // the window failed to reach the foreground (e.g. visible but occluded).
+    if (elevated) return false;
     return IsWindowVisible(target) && !IsIconic(target) && !IsIconic(window);
 }
 }  // namespace
+
+bool IsElevatedWindow(std::uint64_t handle) {
+    return IsHigherIntegrityWindow(reinterpret_cast<HWND>(handle));
+}
+
+bool IsElevatedProgram(const std::string& executable) {
+    const auto key = PathKey(executable);
+    for (const auto& window : Windows()) {
+        if (window.key == key && IsHigherIntegrityWindow(window.handle)) return true;
+    }
+    return false;
+}
 
 bool ActivateProgram(const std::string& executable, bool animateActivation) {
     const auto key = PathKey(executable);

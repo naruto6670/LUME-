@@ -7,7 +7,9 @@
 #include <atomic>
 #include <cmath>
 #include <cwchar>
+#include <cwctype>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -87,12 +89,98 @@ const wchar_t* const kFontFiles[]={L"GeosansLight.ttf",L"Ruthligos.ttf",L"Quicks
     L"Anurati.otf",L"Allura.otf",L"Futurist Fixed-width.ttf"};
 const wchar_t* const kFamilies[]={L"GeosansLight",L"Ruthligos",L"Quicksand",L"Anurati",L"Allura",L"Futurist Fixed-width"};
 
-std::filesystem::path FontDirectory() {
+const wchar_t* const kCuratedSystemFamilies[]={
+    L"SF Pro Display", L"SF Pro Rounded", L"DIN Alternate", L"DIN Condensed", L"Orbitron", L"Bebas Neue",
+    L"Oswald", L"Montserrat", L"Inter", L"Poppins", L"Roboto", L"HarmonyOS Sans", L"Maple Mono",
+    L"Bahnschrift", L"Bahnschrift Condensed", L"Bahnschrift Light", L"Bahnschrift SemiBold",
+    L"MiSans", L"JetBrains Mono", L"JetBrains Mono NL Medium", L"Cascadia Code", L"Cascadia Mono",
+    L"Agency FB", L"Century Gothic", L"Bodoni MT", L"Bodoni MT Condensed", L"Copperplate Gothic Bold",
+    L"Franklin Gothic Medium", L"Gill Sans MT", L"OCR A Extended", L"Impact",
+    L"Segoe UI Variable Display", L"Tw Cen MT", L"Consolas", L"Georgia"
+};
+
+std::wstring Utf8ToWide(std::string_view input) {
+    if (input.empty()) return {};
+    const int needed=MultiByteToWideChar(CP_UTF8,0,input.data(),static_cast<int>(input.size()),nullptr,0);
+    if (needed<=0) return {};
+    std::wstring output(static_cast<std::size_t>(needed),L'\0');
+    MultiByteToWideChar(CP_UTF8,0,input.data(),static_cast<int>(input.size()),output.data(),needed);
+    return output;
+}
+
+std::string WideToUtf8(std::wstring_view input) {
+    if (input.empty()) return {};
+    const int needed=WideCharToMultiByte(CP_UTF8,0,input.data(),static_cast<int>(input.size()),nullptr,0,nullptr,nullptr);
+    if (needed<=0) return {};
+    std::string output(static_cast<std::size_t>(needed),'\0');
+    WideCharToMultiByte(CP_UTF8,0,input.data(),static_cast<int>(input.size()),output.data(),needed,nullptr,nullptr);
+    return output;
+}
+
+std::filesystem::path ExecutableDirectory() {
     wchar_t module[32768]{};
     const DWORD length=GetModuleFileNameW(nullptr,module,32768);
-    const auto adjacent=std::filesystem::path(std::wstring(module,length)).parent_path()/L"ui"/L"assets"/L"fonts";
+    if (length==0) return std::filesystem::current_path();
+    return std::filesystem::path(std::wstring(module,length)).parent_path();
+}
+
+std::filesystem::path FontDirectory() {
+    const auto adjacent=ExecutableDirectory()/L"ui"/L"assets"/L"fonts";
     if (std::filesystem::is_directory(adjacent)) return adjacent;
     return std::filesystem::current_path()/L"ui"/L"assets"/L"fonts";
+}
+
+bool IsFontExtension(const std::filesystem::path& path) {
+    auto ext=path.extension().wstring();
+    for (auto& ch:ext) ch=static_cast<wchar_t>(std::towlower(ch));
+    return ext==L".ttf" || ext==L".otf" || ext==L".ttc";
+}
+
+std::vector<std::wstring> ScanCustomFontFiles() {
+    std::vector<std::wstring> files;
+    std::error_code ec;
+    const auto dir=ClockRenderer::CustomFontsDirectory();
+    if (!std::filesystem::is_directory(dir,ec)) return files;
+    for (const auto& entry:std::filesystem::directory_iterator(dir,ec)) {
+        if (ec) break;
+        if (entry.is_regular_file(ec) && IsFontExtension(entry.path())) {
+            files.push_back(entry.path().wstring());
+        }
+    }
+    std::sort(files.begin(),files.end());
+    return files;
+}
+
+std::vector<std::string> ReadCollectionFamilyNames(IDWriteFontCollection* collection) {
+    std::vector<std::string> names;
+    if (!collection) return names;
+    const UINT32 count=collection->GetFontFamilyCount();
+    std::set<std::string> seen;
+    for (UINT32 i=0;i<count;++i) {
+        Com<IDWriteFontFamily> family;
+        Com<IDWriteLocalizedStrings> strings;
+        if (FAILED(collection->GetFontFamily(i,family.put())) || FAILED(family->GetFamilyNames(strings.put()))) continue;
+        UINT32 index=0;
+        BOOL exists=FALSE;
+        if (FAILED(strings->FindLocaleName(L"en-us",&index,&exists)) || !exists) index=0;
+        UINT32 len=0;
+        if (FAILED(strings->GetStringLength(index,&len)) || len==0 || len>120) continue;
+        std::wstring wide(static_cast<std::size_t>(len)+1,L'\0');
+        if (FAILED(strings->GetString(index,wide.data(),len+1))) continue;
+        wide.resize(len);
+        const auto utf8=WideToUtf8(wide);
+        if (!utf8.empty() && clock::ValidFontFamily(utf8) && seen.insert(utf8).second) {
+            names.push_back(utf8);
+        }
+    }
+    return names;
+}
+
+bool CollectionHasFamily(IDWriteFontCollection* collection, const wchar_t* family) {
+    if (!collection || !family || !*family) return false;
+    UINT32 index=0;
+    BOOL exists=FALSE;
+    return SUCCEEDED(collection->FindFamilyName(family,&index,&exists)) && exists!=FALSE;
 }
 
 std::wstring Two(unsigned value) { wchar_t buffer[16]{}; std::swprintf(buffer,16,L"%02u",value); return buffer; }
@@ -130,7 +218,8 @@ std::wstring ZoneCity() {
 // The dial and text share a square design. The caller centres that design
 // inside the independently sized panel and supplies its side in DIP.
 bool DrawCard(IDWriteFactory* write, ID2D1Factory* factory, ID2D1RenderTarget* target, clock::Style style,
-              const clock::Appearance& appearance, const SYSTEMTIME& time, float size) {
+              const clock::Appearance& appearance, const SYSTEMTIME& time, float size,
+              const std::wstring& customFamily, IDWriteFontCollection* customCollection) {
     const float unit=size/170.0f;
     const int rgb=appearance.customColor ? appearance.color : 0xffffff;
     const float opacity=appearance.customColor ? static_cast<float>(appearance.alpha)/255.0f : 1.0f;
@@ -141,11 +230,13 @@ bool DrawCard(IDWriteFactory* write, ID2D1Factory* factory, ID2D1RenderTarget* t
     Com<ID2D1SolidColorBrush> brush;
     if (FAILED(target->CreateSolidColorBrush(tint(1),brush.put()))) return false;
     const auto text=[&](const std::wstring& value,float points,DWRITE_FONT_WEIGHT weight,float centerX,float centerY,
-                        float boxWidth,float alpha,const wchar_t* family=L"Segoe UI",bool leading=false) {
+                        float boxWidth,float alpha,const wchar_t* family=L"Segoe UI",bool leading=false,bool allowCustomFont=true) {
+        const wchar_t* activeFamily=(allowCustomFont && !customFamily.empty()) ? customFamily.c_str() : family;
+        IDWriteFontCollection* activeCollection=(allowCustomFont && !customFamily.empty()) ? customCollection : nullptr;
         Com<IDWriteTextFormat> format;
         Com<IDWriteTextLayout> layout;
         const float boxHeight=points*unit*2.0f;
-        if (FAILED(write->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,
+        if (FAILED(write->CreateTextFormat(activeFamily,activeCollection,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,
                 points*unit,L"zh-CN",format.put()))) return false;
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         // `leading`: centerX is the left edge of the text instead of its middle.
@@ -164,15 +255,15 @@ bool DrawCard(IDWriteFactory* write, ID2D1Factory* factory, ID2D1RenderTarget* t
     };
     if (style==clock::Style::DigitalCard) {
         return text(std::to_wstring(time.wMonth)+L"月"+std::to_wstring(time.wDay)+L"日 "+kWeekdays[time.wDayOfWeek],
-                    13,DWRITE_FONT_WEIGHT_SEMI_BOLD,85,50,170,0.72f,L"Microsoft YaHei UI") &&
+                    13,DWRITE_FONT_WEIGHT_SEMI_BOLD,85,50,170,0.72f,L"Microsoft YaHei UI",false,false) &&
             text(std::to_wstring(time.wHour)+L":"+Two(time.wMinute),54,DWRITE_FONT_WEIGHT_SEMI_BOLD,85,96,170,1);
     }
     if (style==clock::Style::CityCard) {
         static const std::wstring zone=ZoneCity();
         const std::wstring date=std::to_wstring(time.wMonth)+L"月"+std::to_wstring(time.wDay)+L"日 "+kWeekdays[time.wDayOfWeek];
-        return text(Two(time.wHour)+L":"+Two(time.wMinute),47,DWRITE_FONT_WEIGHT_LIGHT,20,70,150,1,L"Segoe UI",true) &&
-            text(zone.empty() ? L"本地时间" : zone,14.5f,DWRITE_FONT_WEIGHT_BOLD,22,118,140,1,L"Microsoft YaHei UI",true) &&
-            text(date,11.5f,DWRITE_FONT_WEIGHT_NORMAL,22,139,140,0.74f,L"Microsoft YaHei UI",true);
+        return text(Two(time.wHour)+L":"+Two(time.wMinute),47,DWRITE_FONT_WEIGHT_LIGHT,20,70,150,1,L"Segoe UI",true,true) &&
+            text(zone.empty() ? L"本地时间" : zone,14.5f,DWRITE_FONT_WEIGHT_BOLD,22,118,140,1,L"Microsoft YaHei UI",true,false) &&
+            text(date,11.5f,DWRITE_FONT_WEIGHT_NORMAL,22,139,140,0.74f,L"Microsoft YaHei UI",true,false);
     }
     Com<ID2D1StrokeStyle> round;
     if (FAILED(factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,
@@ -249,7 +340,38 @@ struct ClockRenderer::State {
     Com<IDWriteFontCollection> collection;
     FontLoader* loader=nullptr;
     bool registered=false;
+    Com<IDWriteFontCollection> customCollection;
+    FontLoader* customLoader=nullptr;
+    bool customRegistered=false;
+    int customKey=100;
+    void LoadCustomCollection() {
+        customCollection.put();
+        if (customRegistered && write.get()) {
+            write->UnregisterFontCollectionLoader(customLoader);
+            customRegistered=false;
+        }
+        if (customLoader) { customLoader->Release(); customLoader=nullptr; }
+        auto files=ScanCustomFontFiles();
+        if (files.empty() || !write.get()) return;
+        customLoader=new FontLoader(std::move(files));
+        if (FAILED(write->RegisterFontCollectionLoader(customLoader))) {
+            customLoader->Release(); customLoader=nullptr; return;
+        }
+        customRegistered=true;
+        ++customKey;
+        if (FAILED(write->CreateCustomFontCollection(customLoader,&customKey,sizeof(customKey),customCollection.put()))) {
+            customCollection.put();
+        }
+    }
+    IDWriteFontCollection* ResolveCollection(const wchar_t* family) const {
+        if (customCollection.get() && CollectionHasFamily(customCollection.get(),family)) return customCollection.get();
+        if (collection.get() && CollectionHasFamily(collection.get(),family)) return collection.get();
+        return nullptr;
+    }
     ~State() {
+        customCollection.put();
+        if (customRegistered && write.get()) write->UnregisterFontCollectionLoader(customLoader);
+        if (customLoader) customLoader->Release();
         collection.put();
         if (registered) write->UnregisterFontCollectionLoader(loader);
         if (loader) loader->Release();
@@ -286,8 +408,64 @@ bool ClockRenderer::Initialize() {
         UINT32 index=0; BOOL exists=FALSE;
         if (FAILED(candidate->collection->FindFamilyName(family,&index,&exists)) || !exists) return false;
     }
+    candidate->LoadCustomCollection();
     state_=std::move(candidate);
     return true;
+}
+
+void ClockRenderer::ReloadCustomFonts() {
+    if (state_) state_->LoadCustomCollection();
+}
+
+std::filesystem::path ClockRenderer::CustomFontsDirectory() {
+    return ExecutableDirectory()/L"Data"/L"fonts";
+}
+
+std::vector<ClockFontOption> ClockRenderer::AvailableFonts() {
+    std::vector<ClockFontOption> result;
+    std::set<std::string> seen;
+
+    Com<IDWriteFactory> write;
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED,__uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(write.put())))) {
+        // 1. User-supplied custom fonts under Data/fonts/
+        auto customFiles=ScanCustomFontFiles();
+        if (!customFiles.empty()) {
+            auto* loader=new FontLoader(std::move(customFiles));
+            if (SUCCEEDED(write->RegisterFontCollectionLoader(loader))) {
+                Com<IDWriteFontCollection> customCol;
+                const int key=777;
+                if (SUCCEEDED(write->CreateCustomFontCollection(loader,&key,sizeof(key),customCol.put()))) {
+                    for (const auto& name:ReadCollectionFamilyNames(customCol.get())) {
+                        if (seen.insert(name).second) result.push_back({name,"custom"});
+                    }
+                }
+                write->UnregisterFontCollectionLoader(loader);
+            }
+            loader->Release();
+        }
+        // 2. Bundled art fonts
+        for (const auto* family:kFamilies) {
+            const auto name=WideToUtf8(family);
+            if (!name.empty() && seen.insert(name).second) result.push_back({name,"bundled"});
+        }
+        // 3. Curated system fonts that actually exist on this Windows machine
+        Com<IDWriteFontCollection> sysCol;
+        if (SUCCEEDED(write->GetSystemFontCollection(sysCol.put(),FALSE))) {
+            for (const auto* family:kCuratedSystemFamilies) {
+                if (CollectionHasFamily(sysCol.get(),family)) {
+                    const auto name=WideToUtf8(family);
+                    if (!name.empty() && seen.insert(name).second) result.push_back({name,"system"});
+                }
+            }
+        }
+    } else {
+        for (const auto* family:kFamilies) {
+            const auto name=WideToUtf8(family);
+            if (!name.empty() && seen.insert(name).second) result.push_back({name,"bundled"});
+        }
+    }
+    return result;
 }
 
 bool ClockRenderer::Render(clock::Style style, const clock::Appearance& appearance,
@@ -318,9 +496,14 @@ bool ClockRenderer::Render(clock::Style style, const clock::Appearance& appearan
     const auto day=std::wstring(kDays[time.wDayOfWeek]);
     const auto month=std::wstring(kMonths[time.wMonth-1]);
     const auto time24=Two(time.wHour)+L":"+Two(time.wMinute);
+    const std::wstring customFamily=Utf8ToWide(appearance.fontFamily);
+    IDWriteFontCollection* const customCollection=customFamily.empty() ? nullptr : state_->ResolveCollection(customFamily.c_str());
     bool success=true;
     auto line=[&](const std::wstring& text,const wchar_t* family,float points,float y,float spacing,int color,int alpha,
-                  DWRITE_FONT_WEIGHT weight=DWRITE_FONT_WEIGHT_NORMAL) {
+                  DWRITE_FONT_WEIGHT weight=DWRITE_FONT_WEIGHT_NORMAL,bool allowCustomFont=true) {
+        const wchar_t* activeFamily=(allowCustomFont && !customFamily.empty()) ? customFamily.c_str() : family;
+        IDWriteFontCollection* activeCollection=(allowCustomFont && !customFamily.empty())
+            ? customCollection : (modern ? nullptr : state_->collection.get());
         Com<IDWriteTextFormat> format;
         auto prepared=std::make_unique<Line>();
         Com<IDWriteTextLayout1> spaced;
@@ -328,7 +511,7 @@ bool ClockRenderer::Render(clock::Style style, const clock::Appearance& appearan
         const float opacity=static_cast<float>(alpha*(appearance.customColor ? appearance.alpha : 255))/(255.0f*255.0f);
         const auto tint=D2D1::ColorF(static_cast<float>((rgb>>16)&255)/255.0f,static_cast<float>((rgb>>8)&255)/255.0f,
                                     static_cast<float>(rgb&255)/255.0f,opacity);
-        if (FAILED(state_->write->CreateTextFormat(family,modern ? nullptr : state_->collection.get(),weight,
+        if (FAILED(state_->write->CreateTextFormat(activeFamily,activeCollection,weight,
             DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,points*(4.0f/3.0f)*unit,L"en-US",format.put()))) { success=false; return; }
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -370,7 +553,7 @@ bool ClockRenderer::Render(clock::Style style, const clock::Appearance& appearan
              L"Futurist Fixed-width",80*0.2f,910*0.2f,0,0xffffff,255);
     } else if (style==clock::Style::Simple) {
         line(std::to_wstring(time.wMonth)+L"月"+std::to_wstring(time.wDay)+L"日 "+kWeekdays[time.wDayOfWeek],
-             L"Microsoft YaHei UI",14,8,0,0xffffff,195,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+             L"Microsoft YaHei UI",14,8,0,0xffffff,195,DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
         line(seconds(),L"Segoe UI",60,36,0,0xffffff,255,DWRITE_FONT_WEIGHT_BOLD);
     } else if (style==clock::Style::LargeDate) {
         line(seconds(),L"Segoe UI",66,0,0,0xffffff,255,DWRITE_FONT_WEIGHT_BOLD);
@@ -433,7 +616,7 @@ bool ClockRenderer::Render(clock::Style style, const clock::Appearance& appearan
     if (card) {
         const float side=std::min(fullWidth,fullHeight);
         target->SetTransform(D2D1::Matrix3x2F::Translation((fullWidth-side)/2,(fullHeight-side)/2));
-        success=DrawCard(state_->write.get(),state_->draw.get(),target.get(),style,appearance,time,side);
+        success=DrawCard(state_->write.get(),state_->draw.get(),target.get(),style,appearance,time,side,customFamily,customCollection);
     }
     for (const auto& prepared:lines) {
         Com<ID2D1SolidColorBrush> brush;

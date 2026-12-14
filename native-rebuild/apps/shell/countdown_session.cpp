@@ -73,7 +73,7 @@ struct CountdownSession::Impl{
         ports.reset=ui::PageCommand::CountdownReset;
         ports.scaleFirst=ui::PageCommand::CountdownScaleFirst;ports.scaleLast=ui::PageCommand::CountdownScaleLast;
         ports.draw=[this](WidgetCanvas& canvas,float w,float h){
-            shownDay=today();DrawCountdown(canvas,w,h,countdown::Read(stored.event,shownDay),stored.look);
+            shownDay=today();DrawCountdown(canvas,w,h,countdown::Read(EffectiveEvent(),shownDay),stored.look);
         };
         ports.menu=[this](HWND owner,POINT point,const widget::Preferences& prefs,bool canCreate){
             // The event is edited on the settings page.
@@ -105,13 +105,29 @@ struct CountdownSession::Impl{
         };
         return ports;
     }
+    const countdown::Event& EffectiveEvent()const{
+        return overrideEvent?*overrideEvent:stored.event;
+    }
+    static bool SameEvent(const countdown::Event& a,const countdown::Event& b){
+        return a.preset==b.preset&&a.title==b.title&&a.date==b.date&&a.yearly==b.yearly&&a.countUp==b.countUp;
+    }
+    void SetExternalOverride(std::optional<countdown::Event> event){
+        if(event&&!countdown::Valid(*event))return;
+        const bool same=(overrideEvent.has_value()==event.has_value())&&
+            (!overrideEvent||SameEvent(*overrideEvent,*event));
+        if(same)return;
+        overrideEvent=std::move(event);
+        shell.Paint();
+        shell.Notify_();
+    }
     std::wstring Extra()const{
-        const auto reading=countdown::Read(stored.event,today());
+        const auto& active=EffectiveEvent();
+        const auto reading=countdown::Read(active,today());
         return L",\"style\":\""+std::to_wstring(stored.look.style)+L"\",\"color\":\""+widget_session::ColorText(stored.look.color)+
             L"\",\"accent\":\""+widget_session::ColorText(stored.look.accent)+L"\",\"preset\":\""+
-            Wide(std::string(countdown::PresetName(stored.event.preset)))+L"\",\"title\":"+Quoted(Wide(reading.title))+
+            Wide(std::string(countdown::PresetName(active.preset)))+L"\",\"title\":"+Quoted(Wide(reading.title))+
             L",\"date\":"+std::to_wstring(reading.set?calendar::DaysSinceUnixEpoch(reading.target):0)+
-            L",\"yearly\":"+(stored.event.yearly?L"true":L"false")+L",\"mode\":\""+(stored.event.countUp?L"up":L"down")+L"\""+L",\"days\":"+std::to_wstring(reading.set?reading.days:0)+
+            L",\"yearly\":"+(active.yearly?L"true":L"false")+L",\"mode\":\""+(active.countUp?L"up":L"down")+L"\""+L",\"days\":"+std::to_wstring(reading.set?reading.days:0)+
             L",\"set\":"+(reading.set?L"true":L"false");
     }
     bool Store(const Stored& next){
@@ -194,6 +210,7 @@ struct CountdownSession::Impl{
     Editor editor;
     WidgetShell shell;
     std::string filePath;Stored stored;
+    std::optional<countdown::Event> overrideEvent;
 };
 CountdownSession::CountdownSession(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files):
     impl_(std::make_unique<Impl>(instance,std::move(path),std::move(notify),std::move(settings),files)){}
@@ -209,6 +226,7 @@ void CountdownSession::Shutdown(){impl_->shell.Shutdown();}
 bool CountdownSession::Running()const{return impl_->shell.Running();}
 HWND CountdownSession::Handle()const{return impl_->shell.Handle();}
 const widget::Preferences& CountdownSession::Snapshot()const{return impl_->shell.Preferences();}
-const countdown::Event& CountdownSession::Event()const{return impl_->stored.event;}
+const countdown::Event& CountdownSession::Event()const{return impl_->EffectiveEvent();}
+void CountdownSession::SetExternalOverride(std::optional<countdown::Event> event){impl_->SetExternalOverride(std::move(event));}
 void CountdownSession::SetTodayForTest(std::function<calendar::Date()> day){if(day)impl_->today=std::move(day);}
 }

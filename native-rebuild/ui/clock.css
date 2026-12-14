@@ -112,6 +112,12 @@
   text-transform: uppercase;
 }
 .clock-preview.custom-color > div { color: var(--clock-color); }
+.clock-preview.custom-font > div { font-family: var(--clock-font) !important; }
+.clock-preview.custom-font.simple .clock-date { font-family: "Microsoft YaHei UI", sans-serif !important; }
+.clock-font-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 240px; }
+.clock-font-controls .setting-select { width: 100%; }
+#clock-font-options { max-height: 280px; overflow-y: auto; }
+.clock-font-actions { display: flex; gap: 8px; }
 .clock-preview.custom-color.welfare .clock-day { opacity: 0.352941; }
 .clock-preview.sevenSegment { width: 532px; height: auto; aspect-ratio: 532 / 116; }
 .clock-preview.pixel { width: 484px; height: auto; aspect-ratio: 484 / 100; }

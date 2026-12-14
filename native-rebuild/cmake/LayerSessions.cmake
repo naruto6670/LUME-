@@ -97,6 +97,14 @@ target_include_directories(lume-organizer-session PUBLIC ${CMAKE_CURRENT_SOURCE_
 target_compile_definitions(lume-organizer-session PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_link_libraries(lume-organizer-session PUBLIC lume-organizer-view lume-widget-window lume-platform-windows PRIVATE shell32 ole32 uuid)
 lume_enable_native_warnings(lume-organizer-session)
+
+add_library(lume-quick-search STATIC
+  platform/windows/quick_search/file_search_engine.cpp
+  platform/windows/quick_search/quick_search_window.cpp)
+target_include_directories(lume-quick-search PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(lume-quick-search PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+target_link_libraries(lume-quick-search PUBLIC lume-organizer-view lume-widget-window lume-radial-session lume-platform-windows PRIVATE shell32 ole32 user32 gdi32)
+lume_enable_native_warnings(lume-quick-search)
 target_include_directories(lume-weather-session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-weather-session PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_link_libraries(lume-weather-session PUBLIC lume-weather-view lume-weather-runtime lume-widget-window lume-platform-windows PRIVATE comctl32 shell32 advapi32)
@@ -126,10 +134,10 @@ target_compile_definitions(lume-performance-session PRIVATE UNICODE _UNICODE WIN
 target_link_libraries(lume-performance-session PUBLIC lume-performance-view lume-platform-windows)
 lume_enable_native_warnings(lume-performance-session)
 
-add_library(lume-calendar-session STATIC apps/shell/calendar_session.cpp apps/shell/todo_session.cpp apps/shell/todo_board.cpp)
+add_library(lume-calendar-session STATIC apps/shell/calendar_session.cpp apps/shell/todo_session.cpp apps/shell/todo_board.cpp platform/windows/todo/memos_todo_sync.cpp)
 target_include_directories(lume-calendar-session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-calendar-session PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-calendar-session PUBLIC lume-native-calendar lume-platform-windows PRIVATE lume-widget-ui)
+target_link_libraries(lume-calendar-session PUBLIC lume-native-calendar lume-platform-windows PRIVATE lume-widget-ui winhttp)
 lume_enable_native_warnings(lume-calendar-session)
 
 add_library(lume-taskbar-session STATIC apps/shell/taskbar_session.cpp)
@@ -221,4 +229,4 @@ target_link_libraries(lume-desktop-application PRIVATE lume-material-permission-
 target_link_libraries(lume-desktop-application PRIVATE lume-diagnostic-job-session lume-island-media-adapter)
 target_link_libraries(lume-desktop-application PRIVATE lume-desktop-service-lifecycle)
 target_link_libraries(lume-desktop-application PRIVATE lume-music-library-coordinator)
-target_link_libraries(lume-desktop-application PUBLIC lume-music-library lume-music-desktop-session lume-notes-session)
+target_link_libraries(lume-desktop-application PUBLIC lume-music-library lume-music-desktop-session lume-notes-session lume-quick-search)

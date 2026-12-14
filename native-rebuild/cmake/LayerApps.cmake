@@ -97,9 +97,9 @@ add_custom_target(lume-ui-assets ALL
 add_dependencies(LumeShell lume-ui-assets)
 add_dependencies(lume-ui-integrity lume-ui-assets)
 add_dependencies(LumeShell LumeMinimizeHost)
-add_custom_target(lume-taskbar-assets ALL
+add_custom_target(lume-taskbar-assets
   COMMAND ${CMAKE_COMMAND}
     "-DTASKBAR_SOURCE=${lume_taskbar_source}"
     -DTASKBAR_DESTINATION=${CMAKE_BINARY_DIR}/taskbar-runtime
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageTaskbar.cmake)
-add_dependencies(LumeShell lume-taskbar-assets)
+# Built-in taskbar disabled in customized build; do not stage taskbar-runtime for LumeShell.

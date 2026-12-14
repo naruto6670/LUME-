@@ -32,6 +32,7 @@ bool Appearance(Reader& reader, clock::Appearance& appearance) {
         else if (key == "legacySize") { flag = 256; if (!reader.Boolean(appearance.legacySize)) return false; }
         else if (key == "width") { flag = 512; if (!reader.Integer(appearance.width)) return false; }
         else if (key == "height") { flag = 1024; if (!reader.Integer(appearance.height)) return false; }
+        else if (key == "font") { flag = 2048; if (!reader.String(appearance.fontFamily)) return false; }
         else return false;
         if (seen & flag) return false;
         seen |= flag;
@@ -94,7 +95,7 @@ bool Clock(Reader& reader, ClockSettings& clock, bool& legacy) {
 }  // namespace
 
 bool JsonSettingsCodec::Decode(const std::string& text, SettingsSnapshot& out) const {
-    if (text.size() > 8192) return false;
+    if (text.size() > 16384) return false;
     Reader reader(text);
     SettingsSnapshot parsed;
     bool legacy = false;
@@ -141,6 +142,7 @@ bool JsonSettingsCodec::Encode(const SettingsSnapshot& value, std::string& out) 
         out += ",\"material\":" + std::to_string(p.material);
         out += std::string(",\"legacySize\":") + (p.legacySize ? "true" : "false");
         if (p.width) out += ",\"width\":" + std::to_string(p.width) + ",\"height\":" + std::to_string(p.height);
+        if (!p.fontFamily.empty()) out += ",\"font\":\"" + p.fontFamily + "\"";
         out += '}';
     }
     out += "}},\"widgets\":[]}";

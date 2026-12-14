@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace lume::clock {
@@ -30,7 +31,17 @@ struct Appearance {
     // Both zero until the user resizes a card. Explicit dimensions are in DIP.
     int width = 0;
     int height = 0;
+    // Empty means "use style default". Otherwise a bundled, Data/fonts, or Windows family name.
+    std::string fontFamily;
 };
+constexpr std::size_t kMaxFontFamilyBytes = 120;
+inline bool ValidFontFamily(std::string_view value) {
+    if (value.size() > kMaxFontFamilyBytes) return false;
+    for (const unsigned char ch : value) {
+        if (ch < 0x20 || ch == '"' || ch == '\\' || ch == 0x7f) return false;
+    }
+    return true;
+}
 constexpr int kCardMinExtent = 76;  // A legacy 152-DIP card at the minimum 50% scale.
 constexpr int kCardMaxExtent = 720;
 constexpr bool ValidCardExtent(int extent) { return extent >= kCardMinExtent && extent <= kCardMaxExtent; }
@@ -45,8 +56,8 @@ constexpr float CardHeight(const Appearance& appearance) {
 }
 // Create asks for another time widget; like OpenSettings it is answered by
 // the widget's session, not its controller.
-enum class ActionType { Enable, SelectStyle, Scale, Position, Color, Lock, Reset, Center, OpenSettings, Material, CenterHorizontal, Create, Bounds, ScaleAndPosition };
-struct Action { ActionType type; int value = 0; int secondary = 0; int width = 0; int height = 0; int scale = 0; };
+enum class ActionType { Enable, SelectStyle, Scale, Position, Color, Lock, Reset, Center, OpenSettings, Material, CenterHorizontal, Create, Bounds, ScaleAndPosition, Font };
+struct Action { ActionType type; int value = 0; int secondary = 0; int width = 0; int height = 0; int scale = 0; std::string text; };
 using Profiles = std::array<Appearance, kStyleCount>;
 constexpr std::size_t Index(Style style) { return static_cast<std::size_t>(style); }
 constexpr bool IsCard(Style style) { return Index(style) >= Index(Style::AnalogClassic) && Index(style) < kStyleCount; }
@@ -101,6 +112,7 @@ inline bool ValidAppearance(const Appearance& value) {
         value.scale >= kMinScalePercent && value.scale <= 300 && value.scale % 10 == 0 &&
         value.color >= 0 && value.color <= 0xffffff && value.alpha >= 0 && value.alpha <= 255 &&
         value.material >= kMaterialNone && value.material <= kMaterialAcrylic &&
+        ValidFontFamily(value.fontFamily) &&
         ((value.width == 0 && value.height == 0) || (ValidCardExtent(value.width) && ValidCardExtent(value.height)));
 }
 }  // namespace lume::clock

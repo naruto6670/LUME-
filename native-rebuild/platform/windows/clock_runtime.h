@@ -13,6 +13,7 @@ public:
     HWND Handle() const { return surface_ ? surface_->Handle() : nullptr; }
     // Whose glass settings and corner radius the time widget uses.
     void SetGlassScope(uint32_t scope) { glassScope_ = scope; if (surface_) surface_->SetGlassScope(scope); }
+    void ReloadCustomFonts() { if (surface_) surface_->ReloadCustomFonts(); }
     void Center() override;
     void CenterHorizontally() override;
     void Shutdown() override;

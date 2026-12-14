@@ -555,6 +555,11 @@ export function validHostMessage(m) {
   for (const [key, max] of [["alpha",255],["color",0xffffff]]) if (m.clock?.[key] !== undefined && (!Number.isInteger(m.clock[key]) || m.clock[key] < 0 || m.clock[key] > max)) return false;
   for (const key of ["locked", "customColor"]) if (m.clock?.[key] !== undefined && typeof m.clock[key] !== "boolean") return false;
   if (m.clock?.material !== undefined && !clockMaterials.includes(m.clock.material)) return false;
+  if (m.clock?.font !== undefined && (typeof m.clock.font !== "string" || m.clock.font.length > 120)) return false;
+  if (m.clock?.fonts !== undefined && (!Array.isArray(m.clock.fonts) || m.clock.fonts.length > 200 ||
+      !m.clock.fonts.every(item => exactKeys(item, ["family", "group"]) &&
+        typeof item.family === "string" && item.family.length > 0 && item.family.length <= 120 &&
+        ["custom", "bundled", "system"].includes(item.group)))) return false;
   // Several time widgets: which one this is and how many are on the desktop.
   if (m.type === "settings" && (m.instance !== undefined || m.instances !== undefined) && !validInstances(m)) return false;
   return (
@@ -575,6 +580,14 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     }
   };
   return {
+    clock(action, fields = {}) {
+      return postScoped("clock", action, fields, (act, payload) => {
+        if (act === "font") {
+          return exactKeys(payload, ["value"]) && typeof payload.value === "string" && payload.value.length <= 120;
+        }
+        return (act === "open-fonts-folder" || act === "refresh-fonts") && exactKeys(payload, []);
+      });
+    },
     account(action, fields = {}) {
       return postScoped("account", action, fields, validAccountCommand);
     },

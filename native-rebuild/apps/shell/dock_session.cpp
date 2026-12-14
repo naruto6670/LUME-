@@ -1302,15 +1302,24 @@ struct DockSession::Impl {
             launchpad.Hide();
             ActiveDock().RecordAppClick(index, item.path);
             // A running entry only switches windows. A stale entry or a focus
-            // refusal must never start another instance.
+            // refusal must never start another instance, except when UIPI
+            // blocks activating an elevated single-instance app (e.g. Everything).
             if (IsLumePath(item.path)) { if (openManager) openManager(); }
-            else dock_sources::ActivateProgram(item.path,prefs.animation);
+            else if (!dock_sources::ActivateProgram(item.path,prefs.animation) &&
+                     dock_sources::IsElevatedProgram(item.path) && CanRelaunchElevated(item.path)) {
+                diag::Log("dock", "Elevated running app blocked by UIPI, relaunching via Shell: " + item.path);
+                OpenDesktopApplication(OrganizerWide(item.path));
+            }
             SetTimer(helper, SettleTimer, 600, nullptr);
             return;
         case dock::Kind::Window:
             launchpad.Hide();
             ActiveDock().RecordAppClick(index, item.path);
-            dock_sources::ActivateWindow(item.window,prefs.animation);
+            if (!dock_sources::ActivateWindow(item.window,prefs.animation) &&
+                dock_sources::IsElevatedWindow(item.window) && !item.path.empty() && CanRelaunchElevated(item.path)) {
+                diag::Log("dock", "Elevated window blocked by UIPI, relaunching via Shell: " + item.path);
+                OpenDesktopApplication(OrganizerWide(item.path));
+            }
             SetTimer(helper, SettleTimer, 40, nullptr);
             return;
         case dock::Kind::Separator: return;
@@ -1337,6 +1346,16 @@ struct DockSession::Impl {
     std::map<std::string, bool> recycleBins;
     bool IsLumePath(std::string_view path) const {
         return !lumePath.empty() && pathKey(path) == pathKey(lumePath);
+    }
+    static bool CanRelaunchElevated(std::string_view path) {
+        if (path.empty()) return false;
+        const auto wide = OrganizerWide(std::string(path));
+        const auto slash = wide.find_last_of(L"\\/");
+        const auto* name = slash == std::wstring::npos ? wide.c_str() : wide.c_str() + slash + 1;
+        for (const auto* multi : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"wt.exe", L"conhost.exe", L"notepad.exe"}) {
+            if (_wcsicmp(name, multi) == 0) return false;
+        }
+        return true;
     }
     struct PendingRecycle {
         HWND owner;

@@ -73,6 +73,9 @@ bool ClockController::Handle(Action action) {
     case ActionType::Material:
         if (!ValidMaterial(ParseStyle(next.style), action.value)) return false;
         p.material = action.value; break;
+    case ActionType::Font:
+        if (!ValidFontFamily(action.text)) return false;
+        p.fontFamily = std::move(action.text); break;
     case ActionType::Reset: {
         const auto defaults = DefaultProfiles()[Index(ParseStyle(next.style))];
         p.scale = defaults.scale;
@@ -83,6 +86,7 @@ bool ClockController::Handle(Action action) {
         p.legacySize = defaults.legacySize;
         p.width = defaults.width;
         p.height = defaults.height;
+        p.fontFamily.clear();
         break;
     }
     default: return false;

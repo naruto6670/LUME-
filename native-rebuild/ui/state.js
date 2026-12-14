@@ -10,7 +10,7 @@ const leavingWallpaperEngagement = (state,view) => state.view==="wallpaperDetail
   ? emptyWallpaperEngagement(state.wallpaperEngagement.revision) : state.wallpaperEngagement;
 
 export const initialState = () => ({
-  view: "home",
+  view: "desktopBeauty",
   history: [],
   slide: 0,
   query: "",

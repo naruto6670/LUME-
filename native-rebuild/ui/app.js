@@ -137,7 +137,10 @@ const glass=mountGlassSettings(content,{send:(action,fields)=>bridge.glassSettin
   isFrosted:component=>chosenMaterial(component)==='frosted-glass',
   isAcrylic:component=>chosenMaterial(component)==='acrylic'});
 const componentCommands=createComponentSettingsCommands({getState:()=>state,request,
-  send:(...command)=>bridge.send(...command),showNotice,resetGlass:component=>glass.reset(component)});
+  send:(...command)=>bridge.send(...command),
+  clockFont:value=>bridge.clock('font',{value}),
+  clockFontsAction:action=>bridge.clock(action),
+  showNotice,resetGlass:component=>glass.reset(component)});
 const musicDesktopController=createMusicDesktop({
   send:(action,fields)=>bridge.musicDesktop(action,fields),
   onChange:value=>{
@@ -364,6 +367,9 @@ function render() {
       applicationSettings.show(applicationSettingsSection);
       break;
     case "home":
+      content.innerHTML = catalog(state, false);
+      break;
+    case "_disabled_home":
       {
         const key=JSON.stringify([t('首页','Home'),state.wallpaper.catalogStatus,
           wallpaperHomeItems(state).map(item=>[item.id,item.title,item.width,item.height,item.kind,wallpaperHeroImageUrl(item)])]);
@@ -563,6 +569,9 @@ function continueWallpaperPreview() {
   playWallpaperPreviewAttempt(lease,media,source,candidate);
 }
 function ensureWallpaperCatalog() {
+  return;
+}
+function _unusedWallpaperCatalogGuard() {
   if (!["home","wallpaperOfficial","wallpaperDetail","search"].includes(state.view) || state.wallpaperCatalogRequested ||
     ["loading","saving","unavailable"].includes(state.wallpaperStatus) || state.wallpaper.catalogStatus==="loading") return;
   state=reduce(state,{type:"wallpaper-catalog-requested"});
@@ -975,8 +984,9 @@ const unsubscribe = bridge.subscribe((message) => {
     const showIslandStyle=isIsland&&message.section&&!showIslandNotifications;
     tab = isIsland ? (showIslandNotifications ? 'notifications' : 'home') : message.page==="todayTodo" ? "todo" : message.page==="dock" ? "dock" : "settings";
     if(showIslandStyle)state={...state,islandStyleWidget:message.section};
-    if (state.view !== message.page) {
-      state = {...state, view:message.page, history:["icons","taskbar","minimize","radial","dock","dynamicIsland"].includes(message.page)?["home","desktopBeauty"]:["home","desktopBeauty","widgets"]};
+    const targetPage = message.page === "home" ? "desktopBeauty" : message.page;
+    if (state.view !== targetPage) {
+      state = {...state, view:targetPage, history:["icons","taskbar","minimize","radial","dock","dynamicIsland"].includes(targetPage)?["desktopBeauty"]:["desktopBeauty","widgets"]};
     }
     render();
     if(showIslandNotifications)sendIslandNotificationCommand({version:1,scope:'island-notifications',action:'snapshot'});
@@ -985,7 +995,7 @@ const unsubscribe = bridge.subscribe((message) => {
   } else if (message.type === "visibility") {
     state = reduce(state, { type: "host", message });
     updateVisibility();
-    if (state.visible) dailyUpdateReminder.tryShow();
+    if (false && state.visible) dailyUpdateReminder.tryShow();
     if (!message.visible && state.visible === false &&
       state.visibilityGeneration === message.generation)
       visibilityCleanup.acknowledge(message.generation);
@@ -1025,7 +1035,6 @@ initialized = true;
 prepareInitialView(content).then(() => {
   if (!bridge.send("ready")) dispatch({ type: "unavailable", scope:"all" });
   else {
-    dailyUpdateReminder.open();
     applicationSettings.requestSnapshot();
   }
 }).catch(() => {

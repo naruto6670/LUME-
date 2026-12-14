@@ -4,8 +4,10 @@
 #include "core/clock/clock_controller.h"
 #include "core/ui/clock_page_state.h"
 #include "core/ui/page_bridge.h"
+#include "platform/windows/clock/clock_renderer.h"
 #include "platform/windows/clock_runtime.h"
 #include "platform/windows/widget_ui/LumeWidgetPositionEditor.h"
+#include <windows.h>
 #include <functional>
 #include <optional>
 #include <string>
@@ -32,7 +34,31 @@ public:
     bool Running() const { return controller_.Running(); }
     HWND Handle() const { return runtime_.Handle(); }
     const settings::ClockSettings& Snapshot() const { return controller_.Snapshot(); }
-    std::wstring State() const { return ui::ClockPageState(controller_); }
+    std::wstring State() const {
+        auto state = ui::ClockPageState(controller_);
+        const auto marker = state.find(L"},\"saved\":");
+        if (marker != std::wstring::npos) {
+            std::wstring fonts = L",\"fonts\":[";
+            const auto available = platform::windows::ClockRenderer::AvailableFonts();
+            for (std::size_t i = 0; i < available.size(); ++i) {
+                if (i) fonts += L',';
+                fonts += L"{\"family\":\"" + Wide(available[i].family) + L"\",\"group\":\"" +
+                         Wide(available[i].group) + L"\"}";
+            }
+            fonts += L"]";
+            state.insert(marker, fonts);
+        }
+        return state;
+    }
+    bool SetFont(std::string family) {
+        if (stopped_) return false;
+        clock::Action action{clock::ActionType::Font};
+        action.text = std::move(family);
+        return controller_.Handle(std::move(action));
+    }
+    void ReloadCustomFonts() {
+        if (!stopped_) runtime_.ReloadCustomFonts();
+    }
     // The time widget has no material permission step; kept for the group.
     void SetMaterialSelectionHandler(MaterialSelectionHandler) {}
     // 新建时间 in the right-click menu.
@@ -76,6 +102,15 @@ private:
             int x = p.x, y = p.y;
             if (LumeWidgetPositionEditor::Show(owner, x, y) && !stopped_) controller_.Handle({clock::ActionType::Position, x, y});
         }
+    }
+
+    static std::wstring Wide(std::string_view input) {
+        if (input.empty()) return {};
+        const int needed = MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), nullptr, 0);
+        if (needed <= 0) return {};
+        std::wstring output(static_cast<std::size_t>(needed), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), output.data(), needed);
+        return output;
     }
 
     Notify notify_;

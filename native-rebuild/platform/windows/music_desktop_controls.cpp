@@ -78,7 +78,7 @@ struct Layout {
     float titleSize, artistSize, timeSize;
 };
 
-Layout Arrange(float w, float h) {
+Layout Arrange(float w, float h, bool hasTimeline = true) {
     const int tier = w >= 560 && h >= 280 ? 2 : w >= 400 && h >= 220 ? 1 : 0;
     const float px[] = {18, 26, 36}, py[] = {14, 22, 30}, pb[] = {10, 16, 24};
     const float cover[] = {48, 64, 88}, gap[] = {6, 12, 16};
@@ -86,9 +86,22 @@ Layout Arrange(float w, float h) {
     const float metaGap[] = {12, 16, 20};
     const float titleSize[] = {16, 20, 25}, artistSize[] = {13, 15, 19}, timeSize[] = {11, 12, 14};
     const float x = px[tier], y = py[tier], b = button[tier], content = w - 2*x;
+    const float tx = x + cover[tier] + metaGap[tier], tw = w - x - tx - 16;
+    if (!hasTimeline) {
+        const float compactGap = gap[tier] + 10.f;
+        const float blockH = cover[tier] + compactGap + b;
+        const float cy = std::max(y, (h - blockH) / 2.f);
+        const float by = cy + cover[tier] + compactGap;
+        Layout result{{x, cy, cover[tier], cover[tier]}, {tx, cy, tw, cover[tier]/2},
+            {tx, cy+cover[tier]/2, tw, cover[tier]/2},
+            {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {},
+            titleSize[tier], artistSize[tier], timeSize[tier]};
+        for (int i = 0; i < 3; ++i)
+            result.buttons[i] = {w/2-b/2+(i-1)*(b+spacing[tier]), by, b, b};
+        return result;
+    }
     const float by = h - pb[tier] - b, sy = by - gap[tier] - row[tier];
     const float cy = y + (sy - gap[tier] - y - cover[tier]) / 2;
-    const float tx = x + cover[tier] + metaGap[tier], tw = w - x - tx - 16;
     const float timeWidth = tier == 2 ? 64.f : 54.f;
     Layout result{{x, cy, cover[tier], cover[tier]}, {tx, cy, tw, cover[tier]/2},
         {tx, cy+cover[tier]/2, tw, cover[tier]/2},
@@ -839,7 +852,7 @@ struct MusicDesktopControls::Impl {
         GetClientRect(hwnd, &rect);
         const auto dpi = hwnd ? GetDpiForWindow(hwnd) : 96;
         return Arrange(static_cast<float>(rect.right)*96/std::max(1u, dpi),
-            static_cast<float>(rect.bottom)*96/std::max(1u, dpi));
+            static_cast<float>(rect.bottom)*96/std::max(1u, dpi), state.duration > 0);
     }
     bool Enabled(int control) const { return control == 3 ? state.canSeek :
         control == 1 ? state.canToggle : (control == 0 || control == 2) && state.canSkip; }
@@ -920,7 +933,8 @@ struct MusicDesktopControls::Impl {
     }
     void Draw(WidgetCanvas& canvas, float w, float h) {
         if (stopped || !std::isfinite(w) || !std::isfinite(h) || w < 320 || h < 152) return;
-        const auto layout = Arrange(w, h);
+        const bool hasTimeline = state.duration > 0;
+        const auto layout = Arrange(w, h, hasTimeline);
         if (!coverAttempted) {
             cover = DecodeCover(artworkData.empty() ? coverBytes : ArtworkBytes(artworkData));
             coverAttempted = true;
@@ -938,21 +952,22 @@ struct MusicDesktopControls::Impl {
             layout.title, layout.titleSize, 1, true);
         Ellipsis(canvas, state.canToggle ? (state.artist.empty() ? state.album : state.artist) : L"",
             layout.artist, layout.artistSize, .7f);
-        const bool hasTimeline = state.duration > 0;
-        const auto position = hasTimeline ? std::clamp(seeking ? preview : state.position, 0.0, state.duration) : 0.0;
-        const auto elapsed = hasTimeline ? Time(position) : L"--:--";
-        const auto remaining = hasTimeline ? L"-"+Time(state.duration-position) : L"--:--";
-        const auto textWidth = std::max(canvas.MeasureText(elapsed, layout.timeSize),
-            canvas.MeasureText(remaining, layout.timeSize));
-        const float timeSize = layout.timeSize*std::min(1.f, layout.elapsed.width/std::max(1.f, textWidth));
-        canvas.Text(elapsed, layout.elapsed, timeSize, 0xffffff, .72f);
-        canvas.Text(remaining, layout.remaining, timeSize, 0xffffff, .72f, false, WidgetTextAlign::Right);
-        const auto seek = layout.seek;
-        const float progress = hasTimeline ? static_cast<float>(position/state.duration) : 0;
-        canvas.Rounded({seek.x, seek.y+seek.height/2-3, seek.width, 6}, 3, 0xffffff, .34f);
-        if (progress > 0) canvas.Rounded({seek.x, seek.y+seek.height/2-3, seek.width*progress, 6}, 3, 0xffffff);
-        if (hasTimeline) canvas.Rounded({seek.x+seek.width*progress-5, seek.y+seek.height/2-5, 10, 10}, 5, 0xffffff);
-        if (focus == 3) canvas.Line(seek.x, seek.y+seek.height-1, seek.x+seek.width, seek.y+seek.height-1, 0xffffff);
+        if (hasTimeline) {
+            const auto position = std::clamp(seeking ? preview : state.position, 0.0, state.duration);
+            const auto elapsed = Time(position);
+            const auto remaining = L"-"+Time(state.duration-position);
+            const auto textWidth = std::max(canvas.MeasureText(elapsed, layout.timeSize),
+                canvas.MeasureText(remaining, layout.timeSize));
+            const float timeSize = layout.timeSize*std::min(1.f, layout.elapsed.width/std::max(1.f, textWidth));
+            canvas.Text(elapsed, layout.elapsed, timeSize, 0xffffff, .72f);
+            canvas.Text(remaining, layout.remaining, timeSize, 0xffffff, .72f, false, WidgetTextAlign::Right);
+            const auto seek = layout.seek;
+            const float progress = static_cast<float>(position/state.duration);
+            canvas.Rounded({seek.x, seek.y+seek.height/2-3, seek.width, 6}, 3, 0xffffff, .34f);
+            if (progress > 0) canvas.Rounded({seek.x, seek.y+seek.height/2-3, seek.width*progress, 6}, 3, 0xffffff);
+            canvas.Rounded({seek.x+seek.width*progress-5, seek.y+seek.height/2-5, 10, 10}, 5, 0xffffff);
+            if (focus == 3) canvas.Line(seek.x, seek.y+seek.height-1, seek.x+seek.width, seek.y+seek.height-1, 0xffffff);
+        }
         for (int i = 0; i < 3; ++i) {
             const auto& button = layout.buttons[i];
             if (Enabled(i) && (hover == i || pressed == i || focus == i)) {

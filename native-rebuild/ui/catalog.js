@@ -6,6 +6,7 @@ export const modules = [
     title: "任务栏美化",
     description: "任务栏透明",
     toggle: true,
+    hidden: true,
   },
   {
     id: "icons",

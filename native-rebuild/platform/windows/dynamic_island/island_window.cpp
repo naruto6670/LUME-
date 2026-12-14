@@ -1030,28 +1030,33 @@ struct IslandWindow::Impl {
             return;
         }
         const auto& media = view.media;
-        FadeImage(cover, {18, 18, 58, 58}, 12, alpha);
+        const bool hasTimeline = media.duration > 0;
+        const float topShift = hasTimeline ? 0.f : 8.f;
+        FadeImage(cover, {18, 18 + topShift, 58, 58}, 12, alpha);
         const float textWidth = w - 88 - 52;
-        canvas->Text(FitWeightedText(*canvas, media.title, textWidth, 15, WidgetTextWeight::Semibold), {88, 22, textWidth, 22}, 15,
+        canvas->Text(FitWeightedText(*canvas, media.title, textWidth, 15, WidgetTextWeight::Semibold), {88, 22 + topShift, textWidth, 22}, 15,
                      0xffffff, alpha, WidgetTextWeight::Semibold);
-        const WidgetRect below{88, 66, textWidth, 18};
-        if (ShowLyric()) Lyric({88, 46, textWidth, 20}, 12.5f, 0xe5e5ea, alpha, &below);
-        else canvas->Text(FitWeightedText(*canvas, media.artist, textWidth, 12.5f, WidgetTextWeight::Normal), {88, 46, textWidth, 20}, 12.5f,
+        const WidgetRect below{88, 66 + topShift, textWidth, 18};
+        if (ShowLyric()) Lyric({88, 46 + topShift, textWidth, 20}, 12.5f, 0xe5e5ea, alpha, &below);
+        else canvas->Text(FitWeightedText(*canvas, media.artist, textWidth, 12.5f, WidgetTextWeight::Normal), {88, 46 + topShift, textWidth, 20}, 12.5f,
                      0xa1a1a6, alpha);
-        Bars(w - 18 - 5 * 3 - 4 * 2.5f, 58, 26, 5, 3, 2.5f, alpha);
-        const auto elapsed = Duration(static_cast<unsigned>(std::max(0.0, media.position)));
-        const auto remaining = L"-" + Duration(static_cast<unsigned>(std::max(0.0, media.duration - media.position)));
-        canvas->Text(elapsed, {18, 89, 42, 16}, 11, 0xffffff, .6f * alpha);
-        canvas->Text(remaining, {w - 60, 89, 42, 16}, 11, 0xffffff, .6f * alpha, WidgetTextWeight::Normal,
-                     WidgetTextAlign::Right);
-        const float barLeft = 64, barWidth = w - 128;
-        canvas->Rounded({barLeft, 95, barWidth, 4}, 2, 0xffffff, .22f * alpha);
-        const float fraction = media.duration > 0 ? static_cast<float>(std::clamp(media.position / media.duration, 0.0, 1.0)) : 0;
-        if (fraction > 0) canvas->Rounded({barLeft, 95, barWidth * fraction, 4}, 2, 0xffffff, .92f * alpha);
+        Bars(w - 18 - 5 * 3 - 4 * 2.5f, 58 + topShift, 26, 5, 3, 2.5f, alpha);
+        if (hasTimeline) {
+            const auto elapsed = Duration(static_cast<unsigned>(std::max(0.0, media.position)));
+            const auto remaining = L"-" + Duration(static_cast<unsigned>(std::max(0.0, media.duration - media.position)));
+            canvas->Text(elapsed, {18, 89, 42, 16}, 11, 0xffffff, .6f * alpha);
+            canvas->Text(remaining, {w - 60, 89, 42, 16}, 11, 0xffffff, .6f * alpha, WidgetTextWeight::Normal,
+                         WidgetTextAlign::Right);
+            const float barLeft = 64, barWidth = w - 128;
+            canvas->Rounded({barLeft, 95, barWidth, 4}, 2, 0xffffff, .22f * alpha);
+            const float fraction = static_cast<float>(std::clamp(media.position / media.duration, 0.0, 1.0));
+            if (fraction > 0) canvas->Rounded({barLeft, 95, barWidth * fraction, 4}, 2, 0xffffff, .92f * alpha);
+        }
         const float cx = w / 2;
-        Control(1, cx - 72, 128, alpha);
-        Control(2, cx, 128, alpha);
-        Control(3, cx + 72, 128, alpha);
+        const float controlY = hasTimeline ? 128.f : 114.f;
+        Control(1, cx - 72, controlY, alpha);
+        Control(2, cx, controlY, alpha);
+        Control(3, cx + 72, controlY, alpha);
     }
     void Navigation(float w,float alpha) {
         if(alpha<=.01f)return;
@@ -1703,8 +1708,12 @@ struct IslandWindow::Impl {
                 const float strike=std::min(textWidth,c.MeasureText(fitted,11.5f,WidgetTextWeight::Medium));
                 c.Line(textX,top+11,textX+strike,top+11,0xffffff,.36f*alpha,1);
             }
-            if(timeWidth>0)c.Text(task.time,{x+w-timeWidth,top,timeWidth,21},10,0xffffff,(task.completed?.24f:.42f)*alpha,
-                WidgetTextWeight::Medium,WidgetTextAlign::Right);
+            if(timeWidth>0){
+                const std::uint32_t timeColor=(!task.completed&&task.color)?task.color:0xffffff;
+                const float timeAlpha=(task.completed?.24f:(task.color?.92f:.42f))*alpha;
+                c.Text(task.time,{x+w-timeWidth,top,timeWidth,21},10,timeColor,timeAlpha,
+                    WidgetTextWeight::Medium,WidgetTextAlign::Right);
+            }
             if(writable&&slot<TodoVisibleHitSlots){
                 const float hitTop=std::max(viewport.y,top-1),hitBottom=std::min(viewport.y+viewport.height,top+22);
                 if(hitBottom>hitTop){
@@ -1914,22 +1923,27 @@ struct IslandWindow::Impl {
             const float inner=cardWidth-24,cx=x+cardWidth/2;
             if(kind==W::Music){
                 if(HasMedia()){
-                    FadeImage(cover,{x,y+4,52,52},11,alpha);
-                    c.Text(FitWeightedText(c,view.media.title,cardWidth-64,13,WidgetTextWeight::Semibold),{x+64,y+11,cardWidth-64,20},13,
+                    const bool hasTimeline = view.media.duration > 0;
+                    const float topShift = hasTimeline ? 0.f : 10.f;
+                    FadeImage(cover,{x,y+4+topShift,52,52},11,alpha);
+                    c.Text(FitWeightedText(c,view.media.title,cardWidth-64,13,WidgetTextWeight::Semibold),{x+64,y+11+topShift,cardWidth-64,20},13,
                         0xffffff,alpha,WidgetTextWeight::Semibold);
-                    if(ShowLyric())Lyric({x+64,y+33,cardWidth-64,18},11,0xe5e5ea,alpha);
-                    else text(view.media.artist,{x+64,y+33,cardWidth-64,18},11,0xffffff,.58f);
-                    const float progress=view.media.duration>0?static_cast<float>(std::clamp(Position()/view.media.duration,0.,1.)):0;
-                    const float barX=x+38,barWidth=cardWidth-76;
-                    c.Rounded({barX,y+85,barWidth,3},1.5f,0xffffff,.16f*alpha);
-                    if(progress>0)c.Rounded({barX,y+85,barWidth*progress,3},1.5f,0xffffff,.92f*alpha);
-                    c.Text(Duration(static_cast<unsigned>(std::max(0.,Position()))),{x,y+79,34,14},9.5f,0xffffff,.34f*alpha);
-                    c.Text(L"-"+Duration(static_cast<unsigned>(std::max(0.,view.media.duration-Position()))),{x+cardWidth-34,y+79,34,14},9.5f,
-                        0xffffff,.34f*alpha,WidgetTextWeight::Normal,WidgetTextAlign::Right);
+                    if(ShowLyric())Lyric({x+64,y+33+topShift,cardWidth-64,18},11,0xe5e5ea,alpha);
+                    else text(view.media.artist,{x+64,y+33+topShift,cardWidth-64,18},11,0xffffff,.58f);
+                    if (hasTimeline) {
+                        const float progress=static_cast<float>(std::clamp(Position()/view.media.duration,0.,1.));
+                        const float barX=x+38,barWidth=cardWidth-76;
+                        c.Rounded({barX,y+85,barWidth,3},1.5f,0xffffff,.16f*alpha);
+                        if(progress>0)c.Rounded({barX,y+85,barWidth*progress,3},1.5f,0xffffff,.92f*alpha);
+                        c.Text(Duration(static_cast<unsigned>(std::max(0.,Position()))),{x,y+79,34,14},9.5f,0xffffff,.34f*alpha);
+                        c.Text(L"-"+Duration(static_cast<unsigned>(std::max(0.,view.media.duration-Position()))),{x+cardWidth-34,y+79,34,14},9.5f,
+                            0xffffff,.34f*alpha,WidgetTextWeight::Normal,WidgetTextAlign::Right);
+                    }
+                    const float controlY = hasTimeline ? y+124 : y+106;
                     for(int id=1;id<=3;++id){
                         const float at=cx+static_cast<float>(id-2)*56;
-                        Control(id,at,y+124,alpha);
-                        workspaceHits.push_back({{at-20,y+106,40,36},id,{}});
+                        Control(id,at,controlY,alpha);
+                        workspaceHits.push_back({{at-20,controlY-18,40,36},id,{}});
                     }
                 }else{
                     c.AnnularSector(cx,y+46,0,23,0,360,0xffffff,.07f*alpha);
@@ -2948,13 +2962,14 @@ struct IslandWindow::Impl {
         }
         if (!HasMedia()) return 0;
         const float localY=y-(WorkspaceTop-18);
-        if (localY >= 110 && localY < 146) {
+        const float controlY = view.media.duration > 0 ? 128.f : 114.f;
+        if (localY >= controlY - 18.f && localY < controlY + 18.f) {
             const float cx = width.x / 2;
             if (std::abs(x - (cx - 72)) < 22) return 1;
             if (std::abs(x - cx) < 22) return 2;
             if (std::abs(x - (cx + 72)) < 22) return 3;
         }
-        return localY < 104 ? 0 : -1;
+        return localY < controlY - 24.f ? 0 : -1;
     }
     void RefreshTools(bool repaint=true) {
         CancelToolDrag();toolMotion.Reset();pressed=hoverHit=-1;

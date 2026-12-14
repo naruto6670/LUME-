@@ -27,7 +27,7 @@ labels['zh-TW']=Object.fromEntries(Object.entries(labels['zh-CN']).map(([key,val
 export function mountTitlebar(host, bridge, unavailable=()=>{}, callbacks={}) {
   const doc=host.ownerDocument,win=doc.defaultView;
   host.innerHTML = `<div data-lume-shared-titlebar data-visible="true"><div class="lume-titlebar__drag"></div><div class="lume-titlebar__controls">
-    <div class="lume-titlebar__account"><button type="button" class="lume-titlebar__button lume-titlebar__login" aria-expanded="false">
+    <div class="lume-titlebar__account" hidden><button type="button" class="lume-titlebar__button lume-titlebar__login" aria-expanded="false">
     <span class="lume-titlebar__avatar-frame"><span data-lume-account-avatar><span data-lume-avatar-fallback>${LUME_LOGO}</span>
     <img class="lume-titlebar__avatar" alt="" referrerpolicy="no-referrer" hidden></span>
     <span class="lume-titlebar__vip-badge" hidden><img src="${VIP_BADGE_URL}" alt=""></span></span><span data-lume-account-label></span></button>

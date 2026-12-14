@@ -12,6 +12,7 @@
 #include "apps/shell/performance_session.h"
 #include "apps/shell/pomodoro_session.h"
 #include "apps/shell/countdown_session.h"
+#include "core/todo/ddl_metadata.h"
 #include "apps/shell/moments_session.h"
 #include "apps/shell/balanced_game_policy.h"
 #include "apps/shell/spectrum_session.h"
@@ -39,6 +40,8 @@
 #include "apps/shell/material_capture_permission.h"
 #include "apps/shell/material_capture_permission_session.h"
 #include "apps/shell/todo_board.h"
+#include "platform/windows/quick_search/quick_search_window.h"
+#include "platform/windows/todo/memos_todo_sync.h"
 #include "apps/shell/glass_settings_session.h"
 #include "apps/shell/external_lyrics.h"
 #include "core/ui/clock_page_state.h"
@@ -79,7 +82,9 @@ using lume::text::Utf8;
 using lume::text::Wide;
 TaskbarPaths TaskbarConfiguration(const DesktopApplicationOptions& options) {
     auto paths=options.taskbarPaths;
-    if(options.verification)paths.allowSystemEffects=false;
+    // Customized offline build: built-in taskbar disabled (using standalone TranslucentTB);
+    // keep allowSystemEffects false so TaskbarSession never installs global WinEvent hooks.
+    paths.allowSystemEffects=false;
     return paths;
 }
 MinimizeAnimationScope AnimationScope(const DesktopApplicationOptions& options) {
@@ -313,7 +318,7 @@ struct DesktopApplication::State {
     DynamicIslandSessionOptions IslandOptions() {
         DynamicIslandSessionOptions value;
         value.preferencesPath=options.dynamicIslandPreferencesPath;
-        value.remoteMessagesEnabled=true;
+        value.remoteMessagesEnabled=false;
         value.notify=[this](const std::wstring& message){if(!exiting){Post(message);Wake();}};
         value.control=[this](dynamic_island::Action action,const dynamic_island::Media& media){
             if(!BuiltInMusicEnabled())return;
@@ -525,10 +530,11 @@ struct DesktopApplication::State {
                     SetGamePreferences(settings);
                 }
                 Post(message);
-                if(!exiting){dynamicIsland.SetEnglish(applicationSettings.Preferences().language=="en");lume::platform::windows::TodoSheetWindow::SetEnglish(applicationSettings.Preferences().language=="en");lume::platform::windows::ControlCenterWindow::SetEnglish(applicationSettings.Preferences().language=="en");updateNotifications.SetLanguage(applicationSettings.Preferences().language=="en");updateNotifications.Wake();Wake();}
+                if(!exiting){dynamicIsland.SetEnglish(applicationSettings.Preferences().language=="en");lume::platform::windows::TodoSheetWindow::SetEnglish(applicationSettings.Preferences().language=="en");lume::platform::windows::ControlCenterWindow::SetEnglish(applicationSettings.Preferences().language=="en");Wake();}
             },
-            [this](const application_settings::Preferences::PerformanceSettings& settings) {
-                return wallpaper.SetPerformanceSettings(settings);
+            [](const application_settings::Preferences::PerformanceSettings&) {
+                // Wallpaper module disabled; keep applicationSettings clean.
+                return true;
             }),
         wallpaper(instance,WallpaperOptions(this->options,applicationSettings.PerformanceSettings(),
             [this](std::string id,std::string source){if(!exiting)account.RecordWallpaperDownload(std::move(id),std::move(source));},
@@ -572,23 +578,30 @@ struct DesktopApplication::State {
             if(exiting)return;
             islandTodos.Changed();
             calendar.ForEach([](CalendarSession& session){session.RefreshTodos();});todayTodo.Refresh();dynamicIsland.RefreshTodos();
+            SyncCountdownFromTodos();
             if(remindersStarted)reminders.Refresh();
             if(ready&&visible)Post(todoBoard.State());
         });
+        if(!this->options.verification && todos && !todos->BaseDirectory().empty()) {
+            const auto todoBase = std::filesystem::u8path(todos->BaseDirectory());
+            const auto dataDir = todoBase.parent_path();
+            memosSync = std::make_unique<platform::windows::MemosTodoSync>(
+                (dataDir / L"memos-sync.json").u8string(),
+                (todoBase / L"local" / L"memos-sync-map.json").u8string());
+            memosSync->EnsureConfigTemplate();
+            todos->SetLocalMutationHandler([this](const todo::LocalTodoMutation& mutation){
+                if(!exiting && memosSync) memosSync->OnLocalMutation(mutation);
+            });
+            quickSearch = std::make_unique<platform::windows::QuickSearchSession>(
+                instance, (dataDir / L"quick-search.json").u8string());
+            quickSearch->EnsureConfigTemplate();
+        }
         window.ConfigureWallpaper(
-            [this](const ui::WallpaperPageCommand& command){
-                if(exiting)return;
-                if(command.action==ui::WallpaperAction::Stats||command.action==ui::WallpaperAction::Like||
-                    command.action==ui::WallpaperAction::EndStats) {
-                    if(command.action!=ui::WallpaperAction::EndStats&&!wallpaper.IsOfficialId(command.id)) {
-                        account.HandleWallpaper({ui::WallpaperAction::EndStats});return;
-                    }
-                    account.HandleWallpaper(command);
-                }
-                else wallpaper.HandlePage(command,window.Handle());
+            [](const ui::WallpaperPageCommand&){
+                // Wallpaper & online account modules disabled in customized build.
             },
-            wallpaper.MediaDirectory(),
-            [this](std::vector<std::wstring> paths){wallpaper.HandleDroppedFiles(std::move(paths));});
+            std::wstring{},
+            [](std::vector<std::wstring>){});
         if(BuiltInMusicEnabled())window.ConfigureMusicDrop([this](std::vector<std::wstring> paths){
             if(!this->options.musicLibrary.root.empty()) {
                 if(!musicLibrary.Import(std::move(paths)))musicLibraryCoordinator.Failure("busy");
@@ -619,14 +632,18 @@ struct DesktopApplication::State {
                     window.SetInterfaceScale(command->scalePercent);
                     return;
                 }
-                if(command->action==ui::ApplicationSettingsAction::CheckUpdate&&updateNotifications.RequestManual()) {
-                    if(!exiting)Post(applicationSettings.State());
+                if(command->action==ui::ApplicationSettingsAction::CheckUpdate||
+                   command->action==ui::ApplicationSettingsAction::DownloadUpdate||
+                   command->action==ui::ApplicationSettingsAction::InstallUpdate) {
+                    return;
                 } else if(const auto reply=applicationSettings.HandlePage(*command,window.Handle()))Post(*reply);
             } else if(const auto rename=ui::ParseOrganizerRenamePageJson(message)) {
                 if(const auto reply=organizer.RenameFromPage(*rename)){Post(*reply);Wake();}
-            } else if(const auto accountCommand=ui::ParseAccountPageJson(message))account.HandlePage(*accountCommand,window.Handle());
+            } else if(ui::ParseAccountPageJson(message)) {
+                // Account module disabled in customized offline build.
+            }
             else if(const auto notificationReply=dynamicIsland.HandleNotifications(message)){
-                Post(*notificationReply);updateNotifications.Wake();
+                Post(*notificationReply);
             }
             else if(const auto toolsReply=dynamicIsland.HandleTools(message))Post(*toolsReply);
             else if(const auto glassReply=glassSettings.Handle(message))Post(*glassReply);
@@ -637,6 +654,7 @@ struct DesktopApplication::State {
             else if(const auto reply=musicDesktop.HandleMessage(std::wstring(message))) {
                 if(!reply->empty())Post(*reply);
             }
+            else if(HandleClockFontMessage(message)) {}
             else if(BuiltInMusicEnabled())HandleBuiltInMusicMessage(message);
         });
         const MaterialSelectionHandler selectMaterial=[this](ui::PageCommand command,HWND source){Dispatch(command,false,source);};
@@ -695,7 +713,7 @@ struct DesktopApplication::State {
                 radial.CancelCapture();
                 if(BuiltInMusicEnabled())HideBuiltInMusic();
             }
-            if(visible && ready && !exiting) {PostCurrentState();updateNotifications.RetryPresentation();}
+            if(visible && ready && !exiting) {PostCurrentState();}
         });
         ConfigureServiceLifecycle();
     }
@@ -921,9 +939,8 @@ struct DesktopApplication::State {
         }
         return result;
     }
-    bool RequestUpdate(bool manual){
-        if(exiting||!applicationSettings.RequestUpdateCheck(manual))return false;
-        Post(applicationSettings.State());return true;
+    bool RequestUpdate(bool){
+        return false;
     }
     bool PresentUpdate(const update_notification::Notice& notice){
         if(exiting)return false;
@@ -957,20 +974,20 @@ struct DesktopApplication::State {
         };};
         // Registration is startup order. Priorities preserve the production
         // teardown order independently of how features are declared below.
-        lifecycle.Add({"wallpaper",150,start(wallpaper),stop(wallpaper),[this]{return wallpaper.HasWork();}});
+        // Customized lightweight offline build: wallpaper, built-in taskbar
+        // (using standalone TranslucentTB), account, and cloud updates disabled.
         lifecycle.Add({"clock",290,start(clock),stop(clock),[this]{return clock->Running();}});
         lifecycle.Add({"calendar",280,start(calendar),stop(calendar),[this]{return calendar->Running();}});
         lifecycle.Add({"performance",250,start(performance),stop(performance),[this]{return performance.Handle()!=nullptr;}});
         lifecycle.Add({"spectrum",260,start(spectrum),stop(spectrum),[this]{return spectrum.Handle()!=nullptr;}});
         lifecycle.Add({"pomodoro",262,start(pomodoro),stop(pomodoro),[this]{return pomodoro.Handle()!=nullptr;}});
-        lifecycle.Add({"countdown",264,start(countdown),stop(countdown),[this]{return countdown.Handle()!=nullptr;}});
+        lifecycle.Add({"countdown",264,[this]{countdown.Restore();SyncCountdownFromTodos();},stop(countdown),[this]{return countdown.Handle()!=nullptr;}});
         lifecycle.Add({"moments",266,start(moments),stop(moments),[this]{return moments.Handle()!=nullptr;}});
         lifecycle.Add({"almanac",240,start(almanac),stop(almanac),[this]{return almanac.Handle()!=nullptr;}});
         lifecycle.Add({"today-todo",230,start(todayTodo),stop(todayTodo),[this]{return todayTodo.Handle()!=nullptr;}});
         lifecycle.Add({"weather",220,start(weather),stop(weather),[this]{return weather.Handle()!=nullptr;}});
         lifecycle.Add({"organizer",210,start(organizer),stop(organizer),[this]{return organizer.Handle()!=nullptr;}});
         lifecycle.Add({"desktop-icons",200,start(desktopIcons),stop(desktopIcons),[this]{return desktopIcons.Running()||desktopIcons.HasRecovery();}});
-        lifecycle.Add({"taskbar",310,start(taskbar),stop(taskbar),[this]{return taskbar.HasWork()||(taskbar.Preferences().enabled&&taskbar.Preferences().transparentTaskbar);}});
         lifecycle.Add({"minimize",300,[this]{if(options.minimizeVisible)minimize.Restore();},stop(minimize),[this]{return minimize.Running();}});
         lifecycle.Add({"radial",30,[this]{if(options.radialVisible)radial.Restore();},stop(radial),[this]{return radial.Running();}});
         lifecycle.Add({"dock",40,start(dock),stop(dock),[this]{return dock.Running()||dock.Snapshot().enabled;}});
@@ -982,7 +999,6 @@ struct DesktopApplication::State {
             [this]{for(auto& extra:musicDesktopExtras)if(extra)extra->Shutdown();musicDesktop.Shutdown();return true;},[this]{return musicDesktop.Running();}});
         lifecycle.Add({"notes",60,[this]{if(options.notesVisible)notes.Restore();},stop(notes),[this]{return notes.Active();}});
         lifecycle.Add({"application-settings",142,start(applicationSettings),stop(applicationSettings),[this]{return applicationSettings.HasWork();}});
-        lifecycle.Add({"account",143,start(account),stop(account),[this]{return account.HasWork();}});
         lifecycle.Add({"diagnostic-jobs",10,{},stop(diagnosticJobs),{}});
         lifecycle.Add({"material-permission",20,{},[this]{materialPermission.Cancel();return true;},{}});
         if(BuiltInMusicEnabled()) {
@@ -998,8 +1014,16 @@ struct DesktopApplication::State {
         lifecycle.Add({"settings-flush",144,{},[this]{applicationSettings.FlushPreferences();glassSettings.Flush();return true;},{}});
         lifecycle.Add({"settings-join",160,{},[this]{applicationSettings.JoinShutdown();return true;},{}});
         lifecycle.Add({"reminders",180,{},stop(reminders),[this]{return reminders.HasWork();}});
+        lifecycle.Add({"memos-sync",175,
+            [this]{if(memosSync)memosSync->Start([this]{Wake();});},
+            [this]{if(memosSync)memosSync->Stop();return true;},
+            {}});
+        lifecycle.Add({"quick-search",35,
+            [this]{if(quickSearch)quickSearch->Start();},
+            [this]{if(quickSearch)quickSearch->Shutdown();return true;},
+            [this]{return quickSearch&&quickSearch->Visible();}});
     }
-    ~State(){todos->SetChanged({});lifecycle.Shutdown();}
+    ~State(){todos->SetChanged({});todos->SetLocalMutationHandler({});lifecycle.Shutdown();}
     ReminderAppearance Appearance()const{
         const auto& p=calendar->Snapshot();ReminderAppearance out;
         const auto color=[](calendar::Rgba value){return RGB((value.rgb>>16)&255,(value.rgb>>8)&255,value.rgb&255);};
@@ -1059,7 +1083,7 @@ struct DesktopApplication::State {
         auto modules=nlohmann::json::object();
         for(const auto& snapshot:{clock.State(),calendar.State(),performance.State(),spectrum.State(),pomodoro.State(),countdown.State(),moments.State(),
             almanac.State(),todayTodo.State(),weather.State(),organizer.State(),dock.State(),desktopIcons.State(),
-            taskbar.State(),minimize.State(),wallpaper.State(),applicationSettings.State()}) {
+            minimize.State(),applicationSettings.State()}) {
             const auto value=nlohmann::json::parse(Utf8(snapshot),nullptr,false);
             if(value.is_object())modules[value.value("type",std::string("unknown"))]=value;
         }
@@ -1254,6 +1278,60 @@ struct DesktopApplication::State {
         }
         return idle;
     }
+    bool HandleClockFontMessage(std::wstring_view raw) {
+        if(raw.size()>1024||raw.find(L"\"clock\"")==std::wstring_view::npos)return false;
+        const auto json=nlohmann::json::parse(Utf8(raw),nullptr,false);
+        if(!json.is_object()||json.value("version",0)!=1||json.value("scope",std::string{})!="clock")return false;
+        const auto action=json.value("action",std::string{});
+        if(action=="font") {
+            if(!json.contains("value")||!json["value"].is_string())return true;
+            const auto family=json["value"].get<std::string>();
+            if(!clock::ValidFontFamily(family))return true;
+            clock.Selected().SetFont(family);
+            Post(clock.State());
+            Wake();
+            return true;
+        }
+        if(action=="open-fonts-folder") {
+            const auto dir=ClockRenderer::CustomFontsDirectory();
+            std::error_code ec;
+            std::filesystem::create_directories(dir,ec);
+            ShellExecuteW(window.Handle(),L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            return true;
+        }
+        if(action=="refresh-fonts") {
+            clock.ForEach([](ClockSession& session){session.ReloadCustomFonts();});
+            Post(clock.State());
+            return true;
+        }
+        return false;
+    }
+    void SyncCountdownFromTodos(){
+        if(exiting||!todos||!memosSync||!memosSync->SyncCountdownEnabled()){
+            countdown->SetExternalOverride(std::nullopt);
+            return;
+        }
+        const auto snapshot=todos->Read();
+        const auto local=todos->Time().ToLocal(WindowsLocalTime::NowMillis());
+        if(!local)return;
+        const auto next=todo::PickNextUrgentDdl(snapshot.tasks,local->date);
+        if(!next){
+            countdown->SetExternalOverride(std::nullopt);
+            return;
+        }
+        countdown::Event ev;
+        ev.preset=countdown::Preset::Custom;
+        ev.title=next->title;
+        if(ev.title.size()>countdown::kTitleLimit){
+            std::size_t end=countdown::kTitleLimit;
+            while(end>0&&(static_cast<unsigned char>(ev.title[end])&0xC0)==0x80)--end;
+            ev.title.resize(end);
+        }
+        ev.date=calendar::DaysSinceUnixEpoch(next->ddl.date);
+        ev.yearly=false;
+        ev.countUp=false;
+        countdown->SetExternalOverride(std::move(ev));
+    }
     void DrainPendingWork(){
         if (!exiting && appliedGameIdle!=desiredGameIdle) {
             appliedGameIdle=desiredGameIdle;
@@ -1262,6 +1340,10 @@ struct DesktopApplication::State {
         if (!exiting) window.SetGameCovered(managerCovered);
         DrainMaterialCapturePermission();
         DrainReport();
+        if(!exiting && memosSync && todos){
+            memosSync->DrainOnUiThread(*todos);
+            SyncCountdownFromTodos();
+        }
         if(!BuiltInMusicEnabled()) {
             if(!appliedGameIdle)FeedMusicWidgets({});
             return;
@@ -1303,13 +1385,8 @@ struct DesktopApplication::State {
         Post(dynamicIsland.NotificationsState());
         Post(glassSettings.State());
         Post(desktopIcons.State());
-        Post(taskbar.State());
         if(options.minimizeVisible)Post(minimize.State());
-        const auto wallpaperState=wallpaper.State();
-        if(!wallpaperState.empty())Post(wallpaperState);
         Post(applicationSettings.State());
-        Post(account.State());
-        Post(account.WallpaperState());
         Post(musicDesktop.State());
         if(options.notesVisible)Post(notes.State());
         if(BuiltInMusicEnabled()) {
@@ -1386,8 +1463,8 @@ struct DesktopApplication::State {
             Wake();
         }
         else if(const auto iconsMessage=desktopIcons.HandlePage(command)){Post(*iconsMessage);Wake();}
-        else if(const auto next=ui::TaskbarPreferencesForPage(command,taskbar.Preferences())) {
-            taskbar.Apply(*next);Post(taskbar.State());Wake();
+        else if(ui::TaskbarPreferencesForPage(command,taskbar.Preferences())) {
+            // Built-in taskbar disabled in favor of standalone TranslucentTB.
         }
         else if(const auto minimizePreferences=options.minimizeVisible?ui::MinimizePreferencesForPage(command,minimize.Preferences()):std::nullopt) {
             minimize.Apply(*minimizePreferences);Wake();
@@ -1424,7 +1501,7 @@ struct DesktopApplication::State {
             almanac.State(),todayTodo.State(),weather.State(),organizer.State(),dock.State(),desktopIcons.State(),
             taskbar.State(),minimize.State(),wallpaper.State(),applicationSettings.State()})
             RecordDiagnosticMessage(Utf8(snapshot));
-        updateNotifications.SetLanguage(applicationSettings.Preferences().language=="en");updateNotifications.Start();
+        // Cloud update checks disabled in customized offline build.
         reminders.UpdateAppearance(Appearance());remindersStarted=true;reminders.Start();
         // Restack desktop widgets when Explorer replaces the desktop host after
         // they were shown (late desktop at boot, wallpaper WorkerW, Explorer restart).
@@ -1476,6 +1553,7 @@ struct DesktopApplication::State {
         }while(!exiting&&opening);
         window_layer::balancedPolicy={};
         todos->SetChanged({});
+        todos->SetLocalMutationHandler({});
         if(!lifecycle.Shutdown())result=1;
         diagnosticTray=nullptr;thread=0;CoUninitialize();return result;
     }
@@ -1491,6 +1569,8 @@ struct DesktopApplication::State {
     settings::SettingsSnapshot preferences;
     WidgetInstances<ClockSession> clock;
     std::shared_ptr<TodoSession> todos;
+    std::unique_ptr<platform::windows::MemosTodoSync> memosSync;
+    std::unique_ptr<platform::windows::QuickSearchSession> quickSearch;
     WidgetInstances<CalendarSession> calendar;
     TodayTodoSession todayTodo;
     WidgetInstances<PerformanceSession> performance;

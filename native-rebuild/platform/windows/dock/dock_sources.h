@@ -27,6 +27,10 @@ std::vector<dock::ProgramWindow> ProgramWindows();
 std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable);
 // Restores and focuses a window; a window already in front is minimized.
 bool ActivateWindow(std::uint64_t handle, bool animateActivation = false);
+// True when the target window or any window of `executable` runs at a higher
+// integrity level than this process (so UIPI blocks cross-process activation).
+bool IsElevatedWindow(std::uint64_t handle);
+bool IsElevatedProgram(const std::string& executable);
 // Selecting a preview always restores/focuses; it never toggles minimization.
 bool FocusWindow(std::uint64_t handle);
 // True when `path` is the Recycle Bin, or a shortcut to it.

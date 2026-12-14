@@ -338,26 +338,18 @@ void ApplyTaskbarRuntimeState(SelfCheck& check, const nlohmann::json& modules) {
 }
 
 std::vector<SelfCheck> RunSelfChecks(const fs::path& installDirectory, const nlohmann::json& modules) {
+    (void)modules;
+    (void)&Wallpaper;
+    (void)&GpuDecode;
+    (void)&Taskbar;
+    (void)&ApplyTaskbarRuntimeState;
     std::vector<SelfCheck> checks;
     const auto guard = [&](SelfCheck (*run)(const fs::path&), const char* id, const char* title) {
         try { checks.push_back(run(installDirectory)); }
         catch (...) { checks.push_back({id, CheckStatus::Unknown, title, "检查时出错", {}}); }
     };
     guard(Runtime, "runtime", "运行库（msvcp140 等）");
-    guard(Wallpaper, "wallpaper", "动态壁纸播放器");
     guard(Helpers, "helpers", "辅助程序");
-    try { checks.push_back(GpuDecode()); } catch (...) { checks.push_back({"gpu-decode", CheckStatus::Unknown, "壁纸显卡解码", "检查时出错", {}}); }
-    bool transparency = true;
-    if (modules.is_object()) {
-        const auto state = modules.find("taskbar-state");
-        if (state != modules.end() && state->is_object()) {
-            const auto enabled = state->find("transparentTaskbar");
-            if (enabled != state->end() && enabled->is_boolean()) transparency = enabled->get<bool>();
-        }
-    }
-    try { checks.push_back(Taskbar(installDirectory, transparency)); }
-    catch (...) { checks.push_back({"taskbar", CheckStatus::Unknown, "任务栏美化", "检查时出错", {}}); }
-    ApplyTaskbarRuntimeState(checks.back(), modules);
     return checks;
 }
 

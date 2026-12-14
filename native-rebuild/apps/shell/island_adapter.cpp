@@ -1,4 +1,5 @@
 #include "apps/shell/island_adapter.h"
+#include "core/todo/ddl_metadata.h"
 #include "platform/windows/weather/weather_view.h"
 #include <algorithm>
 #include <cmath>
@@ -13,11 +14,31 @@ std::vector<platform::windows::IslandTodo> IslandTodoAdapter::ForDay(calendar::D
     const auto& time=todos_->Time();
     view.Update(todos_->Read(),&time);
     view.PrepareDays({day});
-    for(const auto index:view.ForDay(day)){
-        const auto& task=view.Snapshot().tasks[index];
+    auto indices=view.ForDay(day);
+    const auto& tasks=view.Snapshot().tasks;
+    if(indices.size()>1){
+        std::stable_sort(indices.begin(),indices.end(),[&](std::size_t a,std::size_t b){
+            return todo::CompareTasksByDdlUrgency(tasks[a],tasks[b],day);
+        });
+    }
+    for(const auto index:indices){
+        const auto& task=tasks[index];
         platform::windows::IslandTodo row;row.id=task.id;row.title=platform::windows::TodoWide(task.title);
-        row.completed=task.completed;row.projected=task.projected;row.color=platform::windows::TodoColorRgb(task.color);
-        if(task.schedule)if(const auto start=time.ToLocal(task.schedule->startAt))row.time=platform::windows::TodoDateText(*start,false);
+        row.completed=task.completed;row.projected=task.projected;
+        const auto ddl=todo::ParseDdlFromNotes(task.notes,day);
+        if(ddl){
+            if(const auto badge=todo::BuildDdlBadge(*ddl,day,task.completed)){
+                row.time=badge->text;
+                const auto effectiveColor=task.color!=todo::Color::None?task.color:todo::UrgencyColor(*ddl,day,false);
+                row.color=platform::windows::TodoColorRgb(effectiveColor);
+            }else{
+                row.color=0;
+                row.time=std::to_wstring(ddl->date.month)+L"/"+std::to_wstring(ddl->date.day);
+            }
+        }else{
+            row.color=task.completed?0:platform::windows::TodoColorRgb(task.color);
+            if(task.schedule)if(const auto start=time.ToLocal(task.schedule->startAt))row.time=platform::windows::TodoDateText(*start,false);
+        }
         rows.push_back(std::move(row));
     }
     return rows;
